@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+
+# 个人数据 / 派生数据（只提交代码，不提交隐私数据）
+kb.db
+song_index/
+chat_index/
+fetch/record.json
+fetch/node_modules/
+
+# QQ 解密工具链 + 解密中间产物（含密钥脚本、剥头后的明文库）
+_qq_tools/

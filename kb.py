@@ -1,0 +1,53 @@
+# -*- coding: utf-8 -*-
+"""
+共享基础设施：Embedding 封装 + FAISS 向量库加载。
+
+agent.py / build_index.py / evaluate.py 共用，避免三处复制同一套 SiliconFlowEmbeddings。
+"""
+import os
+import numpy as np
+from dotenv import load_dotenv
+from openai import OpenAI
+from langchain_core.embeddings import Embeddings
+from langchain_community.vectorstores import FAISS
+
+load_dotenv()  # 加载项目根目录 .env（任何 import kb 的脚本都自动配好）
+
+QUERY_INSTRUCTION = "为这个句子生成表示以用于检索相关文章："
+DB_PATH = "kb.db"
+INDEX_PATH = "song_index"
+CHAT_INDEX_PATH = "chat_index"
+EMBED_BATCH = 32   # 一次 embedding 请求的最大条数（避免超过 API 批量上限）
+EMBEDDING_MODEL = "BAAI/bge-large-zh-v1.5"
+EMBEDDING_BASE_URL = "https://api.siliconflow.cn/v1"
+
+
+def _unit(vec):
+    """L2 归一化（BGE 官方要求，让余弦相似度=内积）。"""
+    v = np.array(vec, dtype=np.float32)
+    return (v / np.linalg.norm(v)).tolist()
+
+
+class SiliconFlowEmbeddings(Embeddings):
+    def __init__(self, api_key, model=EMBEDDING_MODEL, base_url=EMBEDDING_BASE_URL):
+        super().__init__()
+        self.client = OpenAI(api_key=api_key, base_url=base_url)
+        self.model = model
+
+    def embed_documents(self, texts):
+        out = []
+        for i in range(0, len(texts), EMBED_BATCH):   # 分批请求，避免超 API 批量上限
+            resp = self.client.embeddings.create(model=self.model, input=texts[i:i + EMBED_BATCH])
+            out.extend(_unit(d.embedding) for d in resp.data)
+        return out
+
+    def embed_query(self, text):
+        resp = self.client.embeddings.create(
+            model=self.model, input=QUERY_INSTRUCTION + text)
+        return _unit(resp.data[0].embedding)
+
+
+def load_vectorstore(index_path=INDEX_PATH):
+    """加载 FAISS 向量库（build_index.py 生成的）。"""
+    emb = SiliconFlowEmbeddings(api_key=os.environ["SILICONFLOW_API_KEY"])
+    return FAISS.load_local(index_path, emb, allow_dangerous_deserialization=True)
