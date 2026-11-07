@@ -2,12 +2,13 @@
 """
 个人知识库 Agent：结构化 + 语义 混合检索，多数据源（听歌 + 聊天）。
 
-三个工具，Agent 自动路由：
-  · query_songs  —— SQL 精确查听歌记录（"最常听谁""听过鹿晗吗"）
-  · search_songs —— 向量语义查听歌（"很丧/治愈的歌"）
-  · query_chat   —— SQL 精确查聊天记录（"我和张三聊了什么"）
+工具（精确查询已拆成窄工具，参数结构化——模型只填值、不写 SQL）：
+  · most_played / recent_played / songs_by_singer / song_stats —— 听歌精确查询
+  · search_songs  —— 听歌语义检索（"很丧/治愈的歌"）
+  · chat_with / search_messages —— 聊天精确查询
+  · search_chat  —— 聊天语义检索（"我记得谁提过实习内推"）
 
-核心思路「结构化 + 非结构化混合」：精确字段走 SQL，模糊语义走向量。
+核心思路「结构化 + 非结构化混合」：精确字段走 SQL（窄工具），模糊语义走向量。
 """
 import uuid
 import sqlite3
@@ -23,11 +24,11 @@ vectorstore = load_vectorstore()                        # 听歌向量库（song
 chat_vectorstore = load_vectorstore(CHAT_INDEX_PATH)    # 聊天向量库（chat_index）
 
 
-def _run_sql(sql: str) -> str:
-    """执行 SQL 并返回结果字符串（query_songs / query_chat 共用）。"""
+def _run_sql(sql: str, params: tuple = ()) -> str:
+    """执行参数化 SQL（? 占位符），返回结果字符串。所有精确工具共用。"""
     try:
         conn = sqlite3.connect(DB_PATH)
-        rows = conn.execute(sql).fetchall()
+        rows = conn.execute(sql, params).fetchall()
         conn.close()
         return str(rows) if rows else "没查到结果"
     except Exception as e:
@@ -35,19 +36,49 @@ def _run_sql(sql: str) -> str:
 
 
 @tool
-def query_songs(sql: str) -> str:
-    """精确查询我的听歌记录（SQLite）。表 songs，字段：
-    song_id、name(歌名)、artists(歌手)、album(专辑)、total_count(累计播放次数)、
-    total_rank(总排行名次)、week_count(近一周播放次数)、week_rank、description(风格描述)。
-    适合精确问题（我最常听什么、听过某歌手吗、某首歌放了几次）。
-    例：SELECT name, total_count FROM songs ORDER BY total_count DESC LIMIT 5"""
-    return _run_sql(sql)
+def most_played(limit: int = 5) -> str:
+    """查我累计播放次数最多的歌（Top N）。用在「我最常听什么/谁」「最喜欢的歌」这类问题。
+    近一周的用 recent_played。"""
+    return _run_sql(
+        "SELECT name, artists, total_count FROM songs ORDER BY total_count DESC LIMIT ?",
+        (limit,),
+    )
+
+
+@tool
+def recent_played(limit: int = 5) -> str:
+    """查我近一周播放次数最多的歌（Top N）。用在「最近在听什么」这类带时间词的问题。
+    历史累计的用 most_played。"""
+    return _run_sql(
+        "SELECT name, artists, week_count FROM songs "
+        "WHERE week_count IS NOT NULL ORDER BY week_count DESC LIMIT ?",
+        (limit,),
+    )
+
+
+@tool
+def songs_by_singer(singer: str) -> str:
+    """查我听过某个歌手的哪些歌、各放了几次。用在「我听过 XXX 吗」「XXX 的歌我听得多吗」这类问题。"""
+    return _run_sql(
+        "SELECT name, total_count, total_rank FROM songs "
+        "WHERE artists LIKE ? ORDER BY total_count DESC",
+        (f"%{singer}%",),
+    )
+
+
+@tool
+def song_stats(name: str) -> str:
+    """查某一首歌我放了几次、排第几。用在「某首歌放了几次」「某首歌什么水平」这类问题。"""
+    return _run_sql(
+        "SELECT name, artists, total_count, total_rank, week_count FROM songs WHERE name LIKE ?",
+        (f"%{name}%",),
+    )
 
 
 @tool
 def search_songs(question: str) -> str:
     """按语义（风格/情绪）检索我的听歌记录。适合模糊描述，如"我听过很丧的歌吗"
-    "有没有治愈的歌"；不适合精确查询（那用 query_songs）。"""
+    "有没有治愈的歌"；不适合精确查询（那用 most_played / songs_by_singer / song_stats）。"""
     docs = vectorstore.similarity_search_with_relevance_scores(question, k=5)
     hits = [(d, s) for d, s in docs if s > 0]
     if not hits:
@@ -56,19 +87,31 @@ def search_songs(question: str) -> str:
 
 
 @tool
-def query_chat(sql: str) -> str:
-    """精确查询我的聊天记录（SQLite）。表 messages，字段：
-    msg_id、source(来源文件)、chat_partner(聊天对象)、sender(发送者昵称)、
-    sender_id(QQ号)、content(消息内容)、msg_time(时间)。
-    适合精确问题（我和谁聊了什么、谁说了某句话、某条消息什么时间发的）。
-    例：SELECT content, msg_time FROM messages WHERE chat_partner='张三' ORDER BY msg_time"""
-    return _run_sql(sql)
+def chat_with(partner: str, limit: int = 10) -> str:
+    """查我和某个聊天对象最近聊了什么。partner 是对方昵称或备注。
+    用在「我和张三聊了什么」「我和某人聊过吗」这类问题。"""
+    return _run_sql(
+        "SELECT sender, content, msg_time FROM messages "
+        "WHERE chat_partner LIKE ? ORDER BY msg_time DESC LIMIT ?",
+        (f"%{partner}%", limit),
+    )
+
+
+@tool
+def search_messages(keyword: str, limit: int = 10) -> str:
+    """按精确关键词搜聊天记录，看谁在什么时候说过含这个词的话。
+    用在你知道确切用词时，如「谁说过内推」；拿不准用词就用 search_chat 语义检索。"""
+    return _run_sql(
+        "SELECT sender, chat_partner, content, msg_time FROM messages "
+        "WHERE content LIKE ? ORDER BY msg_time DESC LIMIT ?",
+        (f"%{keyword}%", limit),
+    )
 
 
 @tool
 def search_chat(question: str) -> str:
-    """按语义（话题/内容）检索我的聊天记录。适合模糊问题，如"我记得谁提过实习内推"
-    "关于考研我们聊过什么"；不适合精确查询（那用 query_chat）。"""
+    """按语义（话题/内容）检索我的聊天记录。适合模糊问题，如"我记得谁提过找工作的事"
+    "关于考研我们聊过什么"；不适合精确查询（那用 chat_with / search_messages）。"""
     docs = chat_vectorstore.similarity_search_with_relevance_scores(question, k=5)
     hits = [(d, s) for d, s in docs if s > 0]
     if not hits:
@@ -80,57 +123,64 @@ def search_chat(question: str) -> str:
 
 model = ChatDeepSeek(model="deepseek-chat")
 agent = create_agent(
-    model, [query_songs, search_songs, query_chat, search_chat], checkpointer=MemorySaver(),
+    model,
+    [most_played, recent_played, songs_by_singer, song_stats,
+     search_songs, chat_with, search_messages, search_chat],
+    checkpointer=MemorySaver(),
     system_prompt=(
         "你是我的个人知识库助手。我的数据有两类：\n"
         "【听歌记录】\n"
-        "- 精确问题（最常听什么、听过谁、播放次数）→ 用 query_songs 查数据库\n"
-        "- 模糊/风格问题（很丧、治愈、燃、适合什么场景）→ 用 search_songs 语义检索\n"
+        "- 精确问题：最常听什么→most_played、最近在听→recent_played、"
+        "听过某歌手吗→songs_by_singer、某首歌放了几次→song_stats\n"
+        "- 模糊/风格问题（很丧、治愈、燃、适合什么场景）→ search_songs 语义检索\n"
         "【聊天记录】\n"
-        "- 精确问题（我和谁聊了什么、某条消息的时间）→ 用 query_chat 查数据库\n"
-        "- 模糊/话题问题（我记得谁提过某件事、关于某话题聊了什么）→ 用 search_chat 语义检索\n"
+        "- 精确问题：我和谁聊了什么→chat_with、按关键词找某句话→search_messages\n"
+        "- 模糊/话题问题（我记得谁提过某件事、关于某话题聊了什么）→ search_chat 语义检索\n"
         "查不到就说没查到，不要编。"
     ),
 )
-conversions={}
-current=None
-while True:
-    question = input("你：").strip()
-    if question.lower() in ["/exit", "/quit"]:
-        break
-    elif question.lower() in ["/new", "reset"]:
-        current = str(uuid.uuid4())
-        name=input("请输入对话名称：").strip() 
-        conversions[name] = {'name': name, 'id': current}
-        print(f"已创建对话：{name}（ID: {current}）")
-    elif question.lower() in ["/list", "/conversions"]:
-        if conversions:
-            print("当前对话列表：")
-            for name, conv in conversions.items():
-                print(f"· {name}（ID: {conv['id']}）")
-        else:
-            print("没有对话记录")
-        continue
-    elif question.lower() in ["/switch", "/change"]:
-        name=input("请输入要切换的对话名称：").strip()
-        if name in conversions:
-            current = conversions[name]['id']
-            print(f"已切换到对话：{name}(ID: {current})")
-        else:
-            print("对话不存在")
-        continue
-    else:
-        if current is None:
-            print("当前没有对话，请先创建对话")
+
+
+if __name__ == "__main__":
+    conversions = {}
+    current = None
+    while True:
+        question = input("你：").strip()
+        if question.lower() in ["/exit", "/quit"]:
+            break
+        elif question.lower() in ["/new", "reset"]:
+            current = str(uuid.uuid4())
+            name = input("请输入对话名称：").strip()
+            conversions[name] = {'name': name, 'id': current}
+            print(f"已创建对话：{name}（ID: {current}）")
+        elif question.lower() in ["/list", "/conversions"]:
+            if conversions:
+                print("当前对话列表：")
+                for name, conv in conversions.items():
+                    print(f"· {name}（ID: {conv['id']}）")
+            else:
+                print("没有对话记录")
             continue
-        config = {"configurable": {"thread_id": current }}
-        result = agent.invoke({"messages": [("user", question)]}, config)
-        for m in result["messages"]:
-            if m.type == "ai":
-                if m.tool_calls:
-                    for tc in m.tool_calls:
-                        print(f"[调工具] {tc['name']}({tc['args']})")
-                else:
-                    print(f"[回答] {m.content}")
-            elif m.type == "tool":
-                print(f"[工具返回] {m.content}")
+        elif question.lower() in ["/switch", "/change"]:
+            name = input("请输入要切换的对话名称：").strip()
+            if name in conversions:
+                current = conversions[name]['id']
+                print(f"已切换到对话：{name}(ID: {current})")
+            else:
+                print("对话不存在")
+            continue
+        else:
+            if current is None:
+                print("当前没有对话，请先创建对话")
+                continue
+            config = {"configurable": {"thread_id": current}}
+            result = agent.invoke({"messages": [("user", question)]}, config)
+            for m in result["messages"]:
+                if m.type == "ai":
+                    if m.tool_calls:
+                        for tc in m.tool_calls:
+                            print(f"[调工具] {tc['name']}({tc['args']})")
+                    else:
+                        print(f"[回答] {m.content}")
+                elif m.type == "tool":
+                    print(f"[工具返回] {m.content}")
