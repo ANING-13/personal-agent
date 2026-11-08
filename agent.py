@@ -35,6 +35,21 @@ def _run_sql(sql: str, params: tuple = ()) -> str:
         return f"查询出错：{e}"
 
 
+model = ChatDeepSeek(model="deepseek-chat")
+
+
+def _expand_query(question: str) -> str:
+    """把场景化问题改写成关键词密集的检索查询（补近义词/场景词），提高向量召回。"""
+    try:
+        resp = model.invoke(
+            "把下面这句话改写成用于向量检索的简短查询：保留原意、补充近义词和场景关键词，"
+            "只输出改写后的查询，不要解释。\n原句：" + question
+        )
+        return (resp.content or question).strip() or question
+    except Exception:
+        return question
+
+
 @tool
 def most_played(limit: int = 5) -> str:
     """查我累计播放次数最多的歌（Top N）。用在「我最常听什么/谁」「最喜欢的歌」这类问题。
@@ -79,7 +94,7 @@ def song_stats(name: str) -> str:
 def search_songs(question: str) -> str:
     """按语义（风格/情绪）检索我的听歌记录。适合模糊描述，如"我听过很丧的歌吗"
     "有没有治愈的歌"；不适合精确查询（那用 most_played / songs_by_singer / song_stats）。"""
-    docs = vectorstore.similarity_search_with_relevance_scores(question, k=5)
+    docs = vectorstore.similarity_search_with_relevance_scores(_expand_query(question), k=5)
     hits = [(d, s) for d, s in docs if s > 0]
     if not hits:
         return "没找到语义相关的歌"
@@ -112,7 +127,7 @@ def search_messages(keyword: str, limit: int = 10) -> str:
 def search_chat(question: str) -> str:
     """按语义（话题/内容）检索我的聊天记录。适合模糊问题，如"我记得谁提过找工作的事"
     "关于考研我们聊过什么"；不适合精确查询（那用 chat_with / search_messages）。"""
-    docs = chat_vectorstore.similarity_search_with_relevance_scores(question, k=5)
+    docs = chat_vectorstore.similarity_search_with_relevance_scores(_expand_query(question), k=5)
     hits = [(d, s) for d, s in docs if s > 0]
     if not hits:
         return "没找到语义相关的聊天记录"
@@ -121,7 +136,6 @@ def search_chat(question: str) -> str:
         for d, s in hits)
 
 
-model = ChatDeepSeek(model="deepseek-chat")
 agent = create_agent(
     model,
     [most_played, recent_played, songs_by_singer, song_stats,
