@@ -9,131 +9,72 @@
   · search_chat  —— 聊天语义检索（"我记得谁提过实习内推"）
 
 核心思路「结构化 + 非结构化混合」：精确字段走 SQL（窄工具），模糊语义走向量。
+工具的真实逻辑在 core.py，本文件只做 LangChain 的 @tool 包装（同套逻辑 MCP 侧见 mcp_server.py）。
 """
 import uuid
-import sqlite3
-from langchain_deepseek import ChatDeepSeek
 from langchain_core.tools import tool
 from langchain.agents import create_agent
 from langgraph.checkpoint.memory import MemorySaver
 
-from kb import DB_PATH, CHAT_INDEX_PATH, load_vectorstore   # 共享的 Embedding 封装 + 向量库加载（kb.py）
-
-# 加载向量库（build_index.py / build_chat_index.py 生成的；Embedding 封装在 kb.py）
-vectorstore = load_vectorstore()                        # 听歌向量库（song_index）
-chat_vectorstore = load_vectorstore(CHAT_INDEX_PATH)    # 聊天向量库（chat_index）
-
-
-def _run_sql(sql: str, params: tuple = ()) -> str:
-    """执行参数化 SQL（? 占位符），返回结果字符串。所有精确工具共用。"""
-    try:
-        conn = sqlite3.connect(DB_PATH)
-        rows = conn.execute(sql, params).fetchall()
-        conn.close()
-        return str(rows) if rows else "没查到结果"
-    except Exception as e:
-        return f"查询出错：{e}"
-
-
-model = ChatDeepSeek(model="deepseek-chat")
-
-
-def _expand_query(question: str) -> str:
-    """把场景化问题改写成关键词密集的检索查询（补近义词/场景词），提高向量召回。"""
-    try:
-        resp = model.invoke(
-            "把下面这句话改写成用于向量检索的简短查询：保留原意、补充近义词和场景关键词，"
-            "只输出改写后的查询，不要解释。\n原句：" + question
-        )
-        return (resp.content or question).strip() or question
-    except Exception:
-        return question
+from core import (
+    model,
+    get_most_played, get_recent_played, get_songs_by_singer, get_song_stats,
+    search_songs_semantic, get_chat_with, search_messages_kw, search_chat_semantic,
+)
 
 
 @tool
 def most_played(limit: int = 5) -> str:
     """查我累计播放次数最多的歌（Top N）。用在「我最常听什么/谁」「最喜欢的歌」这类问题。
     近一周的用 recent_played。"""
-    return _run_sql(
-        "SELECT name, artists, total_count FROM songs ORDER BY total_count DESC LIMIT ?",
-        (limit,),
-    )
+    return get_most_played(limit)
 
 
 @tool
 def recent_played(limit: int = 5) -> str:
     """查我近一周播放次数最多的歌（Top N）。用在「最近在听什么」这类带时间词的问题。
     历史累计的用 most_played。"""
-    return _run_sql(
-        "SELECT name, artists, week_count FROM songs "
-        "WHERE week_count IS NOT NULL ORDER BY week_count DESC LIMIT ?",
-        (limit,),
-    )
+    return get_recent_played(limit)
 
 
 @tool
 def songs_by_singer(singer: str) -> str:
     """查我听过某个歌手的哪些歌、各放了几次。用在「我听过 XXX 吗」「XXX 的歌我听得多吗」这类问题。"""
-    return _run_sql(
-        "SELECT name, total_count, total_rank FROM songs "
-        "WHERE artists LIKE ? ORDER BY total_count DESC",
-        (f"%{singer}%",),
-    )
+    return get_songs_by_singer(singer)
 
 
 @tool
 def song_stats(name: str) -> str:
     """查某一首歌我放了几次、排第几。用在「某首歌放了几次」「某首歌什么水平」这类问题。"""
-    return _run_sql(
-        "SELECT name, artists, total_count, total_rank, week_count FROM songs WHERE name LIKE ?",
-        (f"%{name}%",),
-    )
+    return get_song_stats(name)
 
 
 @tool
 def search_songs(question: str) -> str:
     """按语义（风格/情绪）检索我的听歌记录。适合模糊描述，如"我听过很丧的歌吗"
     "有没有治愈的歌"；不适合精确查询（那用 most_played / songs_by_singer / song_stats）。"""
-    docs = vectorstore.similarity_search_with_relevance_scores(_expand_query(question), k=5)
-    hits = [(d, s) for d, s in docs if s > 0]
-    if not hits:
-        return "没找到语义相关的歌"
-    return "\n".join(f"· {d.page_content}（相似度 {s:.3f}）" for d, s in hits)
+    return search_songs_semantic(question)
 
 
 @tool
 def chat_with(partner: str, limit: int = 10) -> str:
     """查我和某个聊天对象最近聊了什么。partner 是对方昵称或备注。
     用在「我和张三聊了什么」「我和某人聊过吗」这类问题。"""
-    return _run_sql(
-        "SELECT sender, content, msg_time FROM messages "
-        "WHERE chat_partner LIKE ? ORDER BY msg_time DESC LIMIT ?",
-        (f"%{partner}%", limit),
-    )
+    return get_chat_with(partner, limit)
 
 
 @tool
 def search_messages(keyword: str, limit: int = 10) -> str:
     """按精确关键词搜聊天记录，看谁在什么时候说过含这个词的话。
     用在你知道确切用词时，如「谁说过内推」；拿不准用词就用 search_chat 语义检索。"""
-    return _run_sql(
-        "SELECT sender, chat_partner, content, msg_time FROM messages "
-        "WHERE content LIKE ? ORDER BY msg_time DESC LIMIT ?",
-        (f"%{keyword}%", limit),
-    )
+    return search_messages_kw(keyword, limit)
 
 
 @tool
 def search_chat(question: str) -> str:
     """按语义（话题/内容）检索我的聊天记录。适合模糊问题，如"我记得谁提过找工作的事"
     "关于考研我们聊过什么"；不适合精确查询（那用 chat_with / search_messages）。"""
-    docs = chat_vectorstore.similarity_search_with_relevance_scores(_expand_query(question), k=5)
-    hits = [(d, s) for d, s in docs if s > 0]
-    if not hits:
-        return "没找到语义相关的聊天记录"
-    return "\n".join(
-        f"· {d.page_content}（{d.metadata.get('msg_time', '')}，相似度 {s:.3f}）"
-        for d, s in hits)
+    return search_chat_semantic(question)
 
 
 agent = create_agent(
