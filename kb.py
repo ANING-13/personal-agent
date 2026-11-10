@@ -14,9 +14,12 @@ from langchain_community.vectorstores import FAISS
 load_dotenv()  # 加载项目根目录 .env（任何 import kb 的脚本都自动配好）
 
 QUERY_INSTRUCTION = "为这个句子生成表示以用于检索相关文章："
-DB_PATH = "kb.db"
-INDEX_PATH = "song_index"
-CHAT_INDEX_PATH = "chat_index"
+# 路径基于 kb.py 所在目录（绝对路径），不依赖运行时 cwd ——
+# MCP 宿主（Claude Desktop/Cursor）启动 server 时 cwd 不定，相对路径会找不到数据。
+_BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DB_PATH = os.path.join(_BASE_DIR, "kb.db")
+INDEX_PATH = os.path.join(_BASE_DIR, "song_index")
+CHAT_INDEX_PATH = os.path.join(_BASE_DIR, "chat_index")
 EMBED_BATCH = 32   # 一次 embedding 请求的最大条数（避免超过 API 批量上限）
 EMBEDDING_MODEL = "BAAI/bge-large-zh-v1.5"
 EMBEDDING_BASE_URL = "https://api.siliconflow.cn/v1"
