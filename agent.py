@@ -105,7 +105,7 @@ if __name__ == "__main__":
         question = input("你：").strip()
         if question.lower() in ["/exit", "/quit"]:
             break
-        elif question.lower() in ["/new", "reset"]:
+        elif question.lower() in ["/new", "/reset"]:
             current = str(uuid.uuid4())
             name = input("请输入对话名称：").strip()
             conversions[name] = {'name': name, 'id': current}
