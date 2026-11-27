@@ -20,6 +20,8 @@ import sqlite3
 from dotenv import load_dotenv
 from sqlcipher3 import dbapi2 as sqlcipher
 
+from message_store import MessageWriter, ensure_schema
+
 load_dotenv()
 
 DB_PATH = "kb.db"
@@ -151,30 +153,18 @@ def ingest():
 
     conn = sqlite3.connect(DB_PATH)
     cur = conn.cursor()
-    cur.execute("""
-        CREATE TABLE IF NOT EXISTS messages (
-            msg_id        INTEGER PRIMARY KEY AUTOINCREMENT,
-            source        TEXT,
-            chat_partner  TEXT,
-            sender        TEXT,
-            sender_id     TEXT,
-            content       TEXT,
-            msg_time      TEXT
-        )
-    """)
+    ensure_schema(conn)   # 建表 + 迁移旧库 + 回填 msg_uid + 建唯一索引
+
     # 幂等：清掉上次导入的 qq_nt 数据再重导
     cur.execute("DELETE FROM messages WHERE source LIKE 'qq_nt%'")
+    writer = MessageWriter(conn)   # 一次全量导入是一个批次
 
     nconn, ncur = _decrypt(_strip_header("nt_msg.db"))
     n_c2c = n_group = 0
 
     def _insert(kind, partner, sender_qq, content, ts):
         sender = _sender_name(qq2name, sender_qq)
-        cur.execute(
-            "INSERT INTO messages (source, chat_partner, sender, sender_id, content, msg_time) "
-            "VALUES (?,?,?,?,?,?)",
-            (kind, partner, sender, str(sender_qq or ""), content, _ts2str(ts)),
-        )
+        writer.add(kind, partner, sender, str(sender_qq or ""), content, _ts2str(ts))
 
     # 私聊：40033=发送者QQ，40030=对方QQ
     for sender_qq, peer_qq, ts, blob in ncur.execute(
@@ -201,7 +191,8 @@ def ingest():
 
     conn.commit()
     total = cur.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
-    print(f"✅ 导入完成：私聊 {n_c2c} 条 + 群聊 {n_group} 条 = {n_c2c + n_group} 条；"
+    print(f"✅ 导入完成：解析 私聊 {n_c2c} 条 + 群聊 {n_group} 条 = {n_c2c + n_group} 条；"
+          f"实际新增 {writer.inserted} 条，跳过重复 {writer.skipped} 条；"
           f"messages 表共 {total} 条")
 
     print("\n最近样例：")

@@ -5,6 +5,8 @@ __pycache__/
 
 # 个人数据 / 派生数据（只提交代码，不提交隐私数据）
 kb.db
+checkpoints.sqlite
+logs/
 song_index/
 chat_index/
 fetch/record.json

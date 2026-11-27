@@ -5,7 +5,9 @@ inbox 半自动模式：把 QQ 聊天记录（txt 导出）入库。
 流程：
   1. 你手动导出 QQ 聊天记录为 txt，丢进 inbox/（见 inbox/README.md）
   2. 运行本脚本：扫描 inbox/*.txt，解析成结构化消息，写入 SQLite 的 messages 表
-  3. 处理完的 txt 移到 inbox/processed/（下次不会再重复入库）
+  3. 处理完的 txt 移到 inbox/processed/（只是清理）
+     防重复靠 messages.msg_uid 唯一索引：同一文件/同一段聊天再导一次会被跳过，
+     即使文件移动失败、或以后重新导出了重叠的聊天记录，也不会产生重复消息
 
 QQ txt 格式（官方「导出消息记录」）：
   - 开头几行是文件头（消息分组 / 消息对象）
@@ -16,6 +18,8 @@ QQ txt 格式（官方「导出消息记录」）：
 import os
 import re
 import sqlite3
+
+from message_store import MessageWriter, ensure_schema
 
 DB = "kb.db"           # 多源共用同一个库，agent 统一查
 INBOX = "inbox"
@@ -75,17 +79,7 @@ def main():
 
     conn = sqlite3.connect(DB)
     cur = conn.cursor()
-    cur.execute("""
-        CREATE TABLE IF NOT EXISTS messages (
-            msg_id        INTEGER PRIMARY KEY AUTOINCREMENT,
-            source        TEXT,   -- 来源文件名
-            chat_partner  TEXT,   -- 聊天对象（好友/群名）
-            sender        TEXT,   -- 发送者昵称
-            sender_id     TEXT,   -- QQ 号 / 邮箱
-            content       TEXT,   -- 消息内容
-            msg_time      TEXT    -- 发送时间（原样存，可字符串排序）
-        )
-    """)
+    ensure_schema(conn)   # 建表 + 迁移旧库 + 回填 msg_uid + 建唯一索引
 
     for fn in txts:
         path = os.path.join(INBOX, fn)
@@ -94,15 +88,14 @@ def main():
             print(f"⚠️ {fn} 没解析出消息（格式可能不对），跳过")
             continue
         partner = partner or os.path.splitext(fn)[0]   # 文件头没有就用文件名
+
+        writer = MessageWriter(conn)   # 每个文件重置 occurrence，跨文件重叠才能去重
         for m in msgs:
-            cur.execute(
-                "INSERT INTO messages (source, chat_partner, sender, sender_id, content, msg_time) "
-                "VALUES (?,?,?,?,?,?)",
-                (fn, partner, m["sender"], m["sender_id"], m["content"], m["time"]),
-            )
+            writer.add(fn, partner, m["sender"], m["sender_id"], m["content"], m["time"])
         conn.commit()
-        os.replace(path, os.path.join(DONE, fn))       # 移走，避免重复入库
-        print(f"✅ {fn}：{len(msgs)} 条消息入库（对象：{partner}）→ 已移到 processed/")
+        os.replace(path, os.path.join(DONE, fn))       # 处理完就移走，文件不再是幂等保障
+        print(f"✅ {fn}：新增 {writer.inserted} 条，跳过重复 {writer.skipped} 条"
+              f"（对象：{partner}）→ 已移到 processed/")
 
     n = cur.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
     print(f"\nmessages 表共 {n} 条消息")

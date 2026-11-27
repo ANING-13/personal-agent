@@ -4,37 +4,51 @@
 
 把「查什么」的真逻辑抽到这里，两处只做各自的协议包装（@tool / @mcp.tool），
 避免 SQL 和向量检索逻辑复制两份。
+
+所有对外查询都经过 resilience.call_with_retry，它提供：
+错误分类（暂时性 vs 确定性）→ 指数退避重试 → 幂等缓存 → 审计日志。
 """
 import sqlite3
 from langchain_deepseek import ChatDeepSeek
 
 from kb import DB_PATH, CHAT_INDEX_PATH, load_vectorstore
+from resilience import call_with_retry
 
 # 加载向量库（build_index.py / build_chat_index.py 生成的）
-vectorstore = load_vectorstore()                        # 听歌向量库（song_index）
-chat_vectorstore = load_vectorstore(CHAT_INDEX_PATH)    # 聊天向量库（chat_index）
+# max_retries=0：embedding 请求都在 call_with_retry 包裹的查询里，
+# 关掉 SDK 内部重试，避免「外层 3 次 × SDK 3 次」放大成 9 次 HTTP 请求。
+vectorstore = load_vectorstore(max_retries=0)                       # 听歌向量库（song_index）
+chat_vectorstore = load_vectorstore(CHAT_INDEX_PATH, max_retries=0)  # 聊天向量库（chat_index）
 
 model = ChatDeepSeek(model="deepseek-chat")
 
 
-def _run_sql(sql: str, params: tuple = ()) -> str:
-    """执行参数化 SQL（? 占位符），返回结果字符串。所有精确查询共用。"""
+def _query(sql: str, params: tuple = ()) -> str:
+    """真正执行参数化 SQL（? 占位符）。异常往上抛，由 call_with_retry 统一分类/重试。"""
+    conn = sqlite3.connect(DB_PATH)
     try:
-        conn = sqlite3.connect(DB_PATH)
         rows = conn.execute(sql, params).fetchall()
-        conn.close()
-        return str(rows) if rows else "没查到结果"
-    except Exception as e:
-        return f"查询出错：{e}"
+    finally:
+        conn.close()          # 放在 finally：异常时也一定释放连接，避免句柄泄漏
+    return str(rows) if rows else "没查到结果"
+
+
+def _run_sql(sql: str, params: tuple = (), name: str = "sql") -> str:
+    return call_with_retry(name, _query, sql, params)
 
 
 def _expand_query(question: str) -> str:
-    """把场景化问题改写成关键词密集的检索查询（补近义词/场景词），提高向量召回。"""
+    """把场景化问题改写成关键词密集的检索查询（补近义词/场景词），提高向量召回。
+
+    非关键路径：改写失败就降级用原句检索，不能让整个检索失败。
+    """
+    prompt = (
+        "把下面这句话改写成用于向量检索的简短查询：保留原意、补充近义词和场景关键词，"
+        "只输出改写后的查询，不要解释。\n原句：" + question
+    )
     try:
-        resp = model.invoke(
-            "把下面这句话改写成用于向量检索的简短查询：保留原意、补充近义词和场景关键词，"
-            "只输出改写后的查询，不要解释。\n原句：" + question
-        )
+        resp = call_with_retry("expand_query", model.invoke, prompt,
+                               max_attempts=2, raise_on_failure=True)
         return (resp.content or question).strip() or question
     except Exception:
         return question
@@ -44,7 +58,7 @@ def _expand_query(question: str) -> str:
 def get_most_played(limit: int = 5) -> str:
     return _run_sql(
         "SELECT name, artists, total_count FROM songs ORDER BY total_count DESC LIMIT ?",
-        (limit,),
+        (limit,), name="most_played",
     )
 
 
@@ -52,7 +66,7 @@ def get_recent_played(limit: int = 5) -> str:
     return _run_sql(
         "SELECT name, artists, week_count FROM songs "
         "WHERE week_count IS NOT NULL ORDER BY week_count DESC LIMIT ?",
-        (limit,),
+        (limit,), name="recent_played",
     )
 
 
@@ -60,19 +74,19 @@ def get_songs_by_singer(singer: str) -> str:
     return _run_sql(
         "SELECT name, total_count, total_rank FROM songs "
         "WHERE artists LIKE ? ORDER BY total_count DESC",
-        (f"%{singer}%",),
+        (f"%{singer}%",), name="songs_by_singer",
     )
 
 
 def get_song_stats(name: str) -> str:
     return _run_sql(
         "SELECT name, artists, total_count, total_rank, week_count FROM songs WHERE name LIKE ?",
-        (f"%{name}%",),
+        (f"%{name}%",), name="song_stats",
     )
 
 
 # —— 听歌语义检索 ——
-def search_songs_semantic(question: str) -> str:
+def _search_songs_impl(question: str) -> str:
     docs = vectorstore.similarity_search_with_relevance_scores(_expand_query(question), k=5)
     hits = [(d, s) for d, s in docs if s > 0]
     if not hits:
@@ -80,12 +94,16 @@ def search_songs_semantic(question: str) -> str:
     return "\n".join(f"· {d.page_content}（相似度 {s:.3f}）" for d, s in hits)
 
 
+def search_songs_semantic(question: str) -> str:
+    return call_with_retry("search_songs_semantic", _search_songs_impl, question)
+
+
 # —— 聊天精确查询 ——
 def get_chat_with(partner: str, limit: int = 10) -> str:
     return _run_sql(
         "SELECT sender, content, msg_time FROM messages "
         "WHERE chat_partner LIKE ? ORDER BY msg_time DESC LIMIT ?",
-        (f"%{partner}%", limit),
+        (f"%{partner}%", limit), name="chat_with",
     )
 
 
@@ -93,12 +111,12 @@ def search_messages_kw(keyword: str, limit: int = 10) -> str:
     return _run_sql(
         "SELECT sender, chat_partner, content, msg_time FROM messages "
         "WHERE content LIKE ? ORDER BY msg_time DESC LIMIT ?",
-        (f"%{keyword}%", limit),
+        (f"%{keyword}%", limit), name="search_messages",
     )
 
 
 # —— 聊天语义检索 ——
-def search_chat_semantic(question: str) -> str:
+def _search_chat_impl(question: str) -> str:
     docs = chat_vectorstore.similarity_search_with_relevance_scores(_expand_query(question), k=5)
     hits = [(d, s) for d, s in docs if s > 0]
     if not hits:
@@ -106,3 +124,7 @@ def search_chat_semantic(question: str) -> str:
     return "\n".join(
         f"· {d.page_content}（{d.metadata.get('msg_time', '')}，相似度 {s:.3f}）"
         for d, s in hits)
+
+
+def search_chat_semantic(question: str) -> str:
+    return call_with_retry("search_chat_semantic", _search_chat_impl, question)

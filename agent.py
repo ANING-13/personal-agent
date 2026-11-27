@@ -11,10 +11,12 @@
 核心思路「结构化 + 非结构化混合」：精确字段走 SQL（窄工具），模糊语义走向量。
 工具的真实逻辑在 core.py，本文件只做 LangChain 的 @tool 包装（同套逻辑 MCP 侧见 mcp_server.py）。
 """
+import os
+import sqlite3
 import uuid
 from langchain_core.tools import tool
 from langchain.agents import create_agent
-from langgraph.checkpoint.memory import MemorySaver
+from langgraph.checkpoint.sqlite import SqliteSaver
 
 from core import (
     model,
@@ -77,11 +79,20 @@ def search_chat(question: str) -> str:
     return search_chat_semantic(question)
 
 
+# 持久化 checkpoint：执行状态落到 sqlite 文件，进程重启后 thread 的完整轨迹仍在。
+# 用构造函数传一个长驻连接（from_conn_string 是上下文管理器，退出就关连接，不适合长驻进程）。
+_checkpoint_conn = sqlite3.connect(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "checkpoints.sqlite"),
+    check_same_thread=False,
+)
+checkpointer = SqliteSaver(_checkpoint_conn)
+checkpointer.setup()
+
 agent = create_agent(
     model,
     [most_played, recent_played, songs_by_singer, song_stats,
      search_songs, chat_with, search_messages, search_chat],
-    checkpointer=MemorySaver(),
+    checkpointer=checkpointer,
     system_prompt=(
         "你是我的个人知识库助手。我的数据有两类：\n"
         "【听歌记录】\n"

@@ -32,9 +32,12 @@ def _unit(vec):
 
 
 class SiliconFlowEmbeddings(Embeddings):
-    def __init__(self, api_key, model=EMBEDDING_MODEL, base_url=EMBEDDING_BASE_URL):
+    def __init__(self, api_key, model=EMBEDDING_MODEL, base_url=EMBEDDING_BASE_URL,
+                 max_retries=2):
         super().__init__()
-        self.client = OpenAI(api_key=api_key, base_url=base_url)
+        # 默认保留 SDK 自带重试（build_index / evaluate 等独立脚本用）；
+        # 运行时查询（core.py）传 0，把重试统一交给 resilience 层，避免两层叠加放大。
+        self.client = OpenAI(api_key=api_key, base_url=base_url, max_retries=max_retries)
         self.model = model
 
     def embed_documents(self, texts):
@@ -50,7 +53,8 @@ class SiliconFlowEmbeddings(Embeddings):
         return _unit(resp.data[0].embedding)
 
 
-def load_vectorstore(index_path=INDEX_PATH):
+def load_vectorstore(index_path=INDEX_PATH, max_retries=2):
     """加载 FAISS 向量库（build_index.py 生成的）。"""
-    emb = SiliconFlowEmbeddings(api_key=os.environ["SILICONFLOW_API_KEY"])
+    emb = SiliconFlowEmbeddings(api_key=os.environ["SILICONFLOW_API_KEY"],
+                                max_retries=max_retries)
     return FAISS.load_local(index_path, emb, allow_dangerous_deserialization=True)
