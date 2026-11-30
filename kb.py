@@ -11,15 +11,25 @@ from openai import OpenAI
 from langchain_core.embeddings import Embeddings
 from langchain_community.vectorstores import FAISS
 
-load_dotenv()  # 加载项目根目录 .env（任何 import kb 的脚本都自动配好）
+# 按 kb.py 所在目录加载 .env，不依赖运行时 cwd ——
+# MCP 宿主（Claude Desktop / Cursor）启动 server 时 cwd 不定，相对路径会找不到配置。
+_BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+load_dotenv(os.path.join(_BASE_DIR, ".env"))
 
 QUERY_INSTRUCTION = "为这个句子生成表示以用于检索相关文章："
-# 路径基于 kb.py 所在目录（绝对路径），不依赖运行时 cwd ——
-# MCP 宿主（Claude Desktop/Cursor）启动 server 时 cwd 不定，相对路径会找不到数据。
-_BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DB_PATH = os.path.join(_BASE_DIR, "kb.db")
-INDEX_PATH = os.path.join(_BASE_DIR, "song_index")
-CHAT_INDEX_PATH = os.path.join(_BASE_DIR, "chat_index")
+
+
+def _resolve_path(env_name: str, default_name: str) -> str:
+    """环境变量可覆盖数据/索引路径；相对路径按项目根目录解析，避免依赖 cwd。"""
+    value = os.environ.get(env_name)
+    if not value:
+        return os.path.join(_BASE_DIR, default_name)
+    return value if os.path.isabs(value) else os.path.join(_BASE_DIR, value)
+
+
+DB_PATH = _resolve_path("KB_DB_PATH", "kb.db")
+INDEX_PATH = _resolve_path("KB_SONG_INDEX_PATH", "song_index")
+CHAT_INDEX_PATH = _resolve_path("KB_CHAT_INDEX_PATH", "chat_index")
 EMBED_BATCH = 32   # 一次 embedding 请求的最大条数（避免超过 API 批量上限）
 EMBEDDING_MODEL = "BAAI/bge-large-zh-v1.5"
 EMBEDDING_BASE_URL = "https://api.siliconflow.cn/v1"

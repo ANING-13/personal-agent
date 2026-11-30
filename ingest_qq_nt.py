@@ -20,11 +20,10 @@ import sqlite3
 from dotenv import load_dotenv
 from sqlcipher3 import dbapi2 as sqlcipher
 
+from kb import DB_PATH
 from message_store import MessageWriter, ensure_schema
 
 load_dotenv()
-
-DB_PATH = "kb.db"
 QQ_DB_DIR = os.environ["QQ_DB_DIR"]        # QQ 数据目录（含 nt_msg.db 等）
 QQ_DB_KEY = os.environ["QQ_DB_KEY"]        # 16 字节 ASCII 密钥（敏感，勿提交）
 QQ_SELF   = os.environ.get("QQ_SELF", "")  # 自己的 QQ 号，用于标记「我」

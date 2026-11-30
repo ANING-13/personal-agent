@@ -1,0 +1,3 @@
+# QQ NT 本地聊天库解密（可选能力）
+-r requirements.txt
+sqlcipher3==0.6.4

@@ -19,9 +19,8 @@ import os
 import re
 import sqlite3
 
+from kb import DB_PATH
 from message_store import MessageWriter, ensure_schema
-
-DB = "kb.db"           # 多源共用同一个库，agent 统一查
 INBOX = "inbox"
 DONE = os.path.join(INBOX, "processed")
 
@@ -77,7 +76,7 @@ def main():
         print(f"{INBOX}/ 里没有 txt。先去 PC QQ 导出聊天记录丢进来（见 inbox/README.md）")
         return
 
-    conn = sqlite3.connect(DB)
+    conn = sqlite3.connect(DB_PATH)
     cur = conn.cursor()
     ensure_schema(conn)   # 建表 + 迁移旧库 + 回填 msg_uid + 建唯一索引
 

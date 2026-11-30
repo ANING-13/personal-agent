@@ -1,0 +1,56 @@
+import sqlite3
+
+import core
+import resilience
+
+_SCHEMA = """
+CREATE TABLE songs (
+    song_id     INTEGER PRIMARY KEY,
+    name        TEXT,
+    artists     TEXT,
+    album       TEXT,
+    total_count INTEGER,
+    total_rank  INTEGER,
+    week_count  INTEGER,
+    week_rank   INTEGER,
+    description TEXT
+)
+"""
+
+
+def _seed(path):
+    conn = sqlite3.connect(path)
+    conn.execute(_SCHEMA)
+    conn.executemany(
+        "INSERT INTO songs VALUES (?,?,?,?,?,?,?,?,?)",
+        [
+            (1, "A", "X", "AL", 10, 1, 3, 1, ""),
+            (2, "B", "Y", "AL", 5, 2, None, None, ""),
+        ],
+    )
+    conn.commit()
+    conn.close()
+
+
+def test_most_played(tmp_path, monkeypatch):
+    db = tmp_path / "kb.db"
+    _seed(db)
+    monkeypatch.setattr(core, "DB_PATH", str(db))
+    resilience.clear_cache()
+
+    out = core.get_most_played(5)
+
+    assert "A" in out and "10" in out
+    assert out.index("A") < out.index("B")
+
+
+def test_songs_by_singer(tmp_path, monkeypatch):
+    db = tmp_path / "kb.db"
+    _seed(db)
+    monkeypatch.setattr(core, "DB_PATH", str(db))
+    resilience.clear_cache()
+
+    out = core.get_songs_by_singer("X")
+
+    assert "A" in out
+    assert "B" not in out

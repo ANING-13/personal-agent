@@ -10,8 +10,9 @@
 import json
 import sqlite3
 
+from kb import DB_PATH
+
 JSON_PATH = "fetch/record.json"  # 采集器输出（在项目根目录运行）
-DB_PATH = "kb.db"
 
 
 def _create_table(cur):

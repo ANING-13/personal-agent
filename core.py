@@ -9,16 +9,25 @@
 错误分类（暂时性 vs 确定性）→ 指数退避重试 → 幂等缓存 → 审计日志。
 """
 import sqlite3
+from functools import lru_cache
+
 from langchain_deepseek import ChatDeepSeek
 
 from kb import DB_PATH, CHAT_INDEX_PATH, load_vectorstore
 from resilience import call_with_retry
 
-# 加载向量库（build_index.py / build_chat_index.py 生成的）
+# 懒加载向量库：import core 不再要求索引已存在。
+# 索引缺失时，错误会在真正调用检索工具时抛出，被 call_with_retry 归类为确定性错误。
 # max_retries=0：embedding 请求都在 call_with_retry 包裹的查询里，
 # 关掉 SDK 内部重试，避免「外层 3 次 × SDK 3 次」放大成 9 次 HTTP 请求。
-vectorstore = load_vectorstore(max_retries=0)                       # 听歌向量库（song_index）
-chat_vectorstore = load_vectorstore(CHAT_INDEX_PATH, max_retries=0)  # 聊天向量库（chat_index）
+@lru_cache(maxsize=1)
+def _song_store():
+    return load_vectorstore(max_retries=0)
+
+
+@lru_cache(maxsize=1)
+def _chat_store():
+    return load_vectorstore(CHAT_INDEX_PATH, max_retries=0)
 
 model = ChatDeepSeek(model="deepseek-chat")
 
@@ -87,7 +96,7 @@ def get_song_stats(name: str) -> str:
 
 # —— 听歌语义检索 ——
 def _search_songs_impl(question: str) -> str:
-    docs = vectorstore.similarity_search_with_relevance_scores(_expand_query(question), k=5)
+    docs = _song_store().similarity_search_with_relevance_scores(_expand_query(question), k=5)
     hits = [(d, s) for d, s in docs if s > 0]
     if not hits:
         return "没找到语义相关的歌"
@@ -117,7 +126,7 @@ def search_messages_kw(keyword: str, limit: int = 10) -> str:
 
 # —— 聊天语义检索 ——
 def _search_chat_impl(question: str) -> str:
-    docs = chat_vectorstore.similarity_search_with_relevance_scores(_expand_query(question), k=5)
+    docs = _chat_store().similarity_search_with_relevance_scores(_expand_query(question), k=5)
     hits = [(d, s) for d, s in docs if s > 0]
     if not hits:
         return "没找到语义相关的聊天记录"

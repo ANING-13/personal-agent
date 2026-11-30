@@ -16,10 +16,10 @@ import sqlite3
 from dotenv import load_dotenv
 from openai import OpenAI
 
+from kb import DB_PATH
+
 load_dotenv()  # 加载本项目根目录的 .env
 client = OpenAI(api_key=os.environ["DEEPSEEK_API_KEY"], base_url="https://api.deepseek.com")
-
-DB = "kb.db"
 BATCH = 20
 
 
@@ -77,7 +77,7 @@ def enrich_songs(conn, song_ids=None):
 
 
 def main():
-    conn = sqlite3.connect(DB)
+    conn = sqlite3.connect(DB_PATH)
     done = enrich_songs(conn)
     print(f"完成：{done} 首已生成描述")
     conn.close()
