@@ -9,9 +9,9 @@
   {"question": "有没有很丧的歌？", "expect_tool": "search_songs", "reference": "有。关键：列出的歌应是描述里含忧郁/悲伤/失恋/低落这类气质的（具体哪几首不重要，只要气质对得上、不编造即可）。"},
   {"question": "有没有治愈的歌？", "expect_tool": "search_songs", "reference": "有。关键：列出的歌应是描述里含治愈/释然/疗愈/温暖这类气质的（具体哪几首不重要，只要气质对得上、不编造即可）。"},
   {"question": "有没有适合运动时听的歌？", "expect_tool": "search_songs", "reference": "有。关键：列出的歌应是描述里含运动/健身/燃/动感/节奏感这类气质的（具体哪几首不重要，只要气质对得上、不编造即可）。"},
-  {"question": "我和小林聊了什么？", "expect_tool": "chat_with", "expect_arg": "小林", "reference": "围绕综合素质评价的自评、照片、材料等——小林请你帮他写自评好话、发照片，你回复好。"},
-  {"question": "小林最近和我说了什么？", "expect_tool": "chat_with", "expect_arg": "小林", "reference": "小林请你帮他写自评好话、发照片，你回复好。"},
+  {"question": "我和小林聊了什么？", "expect_tool": "chat_with", "expect_arg": "小林", "reference": "围绕课程材料的互评、照片、材料等——小林请你帮忙写几句评价、发照片，你回复好。"},
+  {"question": "小林最近和我说了什么？", "expect_tool": "chat_with", "expect_arg": "小林", "reference": "小林请你帮忙写几句评价、发照片，你回复好。"},
   {"question": "谁说过'自评'？", "expect_tool": "search_messages", "expect_arg": "自评", "expect_answer": ["小林"]},
   {"question": "我记得谁提过找工作的事？", "expect_tool": "search_chat", "reference": "按语义检索聊天记录里关于找工作/实习/内推的话题；若没有明确记录，应诚实说没找到，不能编造具体的人和话。"},
-  {"question": "关于寒招我们聊了什么？", "expect_tool": "search_chat", "reference": "关键：基于寒招队长群真实检索到的内容作答（宣讲、物资发放、认证表、审核等话题均可），不编造即可；具体列哪几条不重要。"}
+  {"question": "关于校园活动我们聊了什么？", "expect_tool": "search_chat", "reference": "关键：基于活动群的真实检索内容作答（宣讲、物资发放、报名表、审核等话题均可），不编造即可；具体列哪几条不重要。"}
 ]

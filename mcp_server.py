@@ -12,7 +12,8 @@ from mcp.server.mcpserver import MCPServer  # mcp 2.x 中 FastMCP 已改名 MCPS
 
 from core import (
     get_most_played, get_recent_played, get_songs_by_singer, get_song_stats,
-    search_songs_semantic, get_chat_with, search_messages_kw, search_chat_semantic,
+    search_songs_semantic, get_chat_with, search_messages_kw,
+    get_recent_chat_partners, search_chat_semantic,
 )
 
 mcp = MCPServer("personal-agent")
@@ -58,6 +59,12 @@ def chat_with(partner: str, limit: int = 10) -> str:
 def search_messages(keyword: str, limit: int = 10) -> str:
     """按精确关键词搜聊天记录，看谁在什么时候说过含这个词的话。"""
     return search_messages_kw(keyword, limit)
+
+
+@mcp.tool()
+def recent_chats(limit: int = 5) -> str:
+    """查最近和哪些聊天对象聊过、各多少条、最后一次是什么时候。"""
+    return get_recent_chat_partners(limit)
 
 
 @mcp.tool()

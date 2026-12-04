@@ -7,11 +7,12 @@
 第二次应是全新进程，若 agent 仍记得第一次的上下文，说明状态真的落在磁盘上了。
 """
 import sys
-from agent import agent
+from agent import get_agent
 
 thread_id = sys.argv[1]
 question = sys.argv[2]
 config = {"configurable": {"thread_id": thread_id}}
+agent = get_agent()
 result = agent.invoke({"messages": [("user", question)]}, config)
 
 print(f"[thread={thread_id}] 问：{question}")

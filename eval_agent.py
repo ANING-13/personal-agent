@@ -15,7 +15,9 @@ import uuid
 from dotenv import load_dotenv
 from openai import OpenAI
 
-from agent import agent  # 复用 agent.py 里已构建好的 agent（含 MemorySaver）
+from agent import get_agent  # 复用 agent.py 里的 Agent（含 checkpoint）
+
+agent = get_agent()
 
 load_dotenv()
 

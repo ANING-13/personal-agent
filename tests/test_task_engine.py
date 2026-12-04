@@ -1,0 +1,231 @@
+from datetime import datetime
+
+import pytest
+
+import task_engine
+from memory_store import PreferenceStore
+from task_engine import (
+    AWAITING, CANCELLED, COLLECTING, DONE, FAILED,
+    ConfirmationMismatch, TaskEngine, parse_time,
+)
+
+NOW = datetime(2026, 12, 2, 10, 0)   # 周三
+
+
+@pytest.fixture
+def engine(tmp_path):
+    memory = PreferenceStore(str(tmp_path / "memory.sqlite"))
+    return TaskEngine(str(tmp_path / "tasks.sqlite"), memory=memory,
+                      now_fn=lambda: NOW)
+
+
+# ---------------------------------------------------------------- 时间解析
+
+def test_parse_relative_and_weekday_times():
+    assert parse_time("明天下午3点", NOW).dt == datetime(2026, 12, 3, 15, 0)
+    assert parse_time("周五上午10点半", NOW).dt == datetime(2026, 12, 4, 10, 30)
+    assert parse_time("3天后", NOW).dt == datetime(2026, 12, 5, 9, 0)
+    assert parse_time("12月5日", NOW).dt == datetime(2026, 12, 5, 9, 0)
+
+
+def test_parse_time_only_rolls_to_tomorrow():
+    assert parse_time("晚上8点", NOW).dt == datetime(2026, 12, 2, 20, 0)
+    late = datetime(2026, 12, 2, 21, 0)
+    assert parse_time("晚上8点", late).dt == datetime(2026, 12, 3, 20, 0)
+
+
+def test_parse_recurring_times():
+    daily = parse_time("每天8点", NOW)
+    assert daily.recurrence == "daily"
+    assert daily.dt == datetime(2026, 12, 3, 8, 0)   # 今天 8 点已过，顺延
+
+    nightly = parse_time("每晚8点", NOW)
+    assert nightly.recurrence == "daily"
+    assert nightly.dt == datetime(2026, 12, 2, 20, 0)
+
+    weekly = parse_time("每周一上午9点", NOW)
+    assert weekly.recurrence == "weekly"
+    assert weekly.dt == datetime(2026, 12, 7, 9, 0)
+
+
+def test_ambiguous_yi_dian_is_not_parsed_as_time():
+    # 「一点小事」不是 1:00；没有日期/时段时宁可反问
+    assert parse_time("一点小事", NOW) is None
+
+
+# ---------------------------------------------------------------- 提醒：多轮 + 确认
+
+def test_reminder_multi_turn_needs_confirmation(engine):
+    turn = engine.handle_message("t1", "提醒我交实习简历", now=NOW)
+    assert turn.task["status"] == COLLECTING
+    assert turn.task["slots"]["content"] == "交实习简历"
+    assert "什么时候" in turn.reply
+
+    turn = engine.handle_message("t1", "明天下午3点", now=NOW)
+    task = turn.task
+    assert task["status"] == AWAITING
+    assert task["slots"]["content"] == "交实习简历"
+    assert task["slots"]["when"] == "2026-12-03T15:00"
+    assert task["pending_action"]["tool"] == "create_reminder"
+    assert "确认" in turn.reply
+
+    # 确认前绝不能写库
+    assert engine.store.list_reminders("t1") == []
+
+    task = engine.confirm(task["task_id"], True, now=NOW)
+    assert task["status"] == DONE
+    reminders = engine.store.list_reminders("t1")
+    assert len(reminders) == 1
+    assert reminders[0]["content"] == "交实习简历"
+
+    # 重复确认幂等：不会多出一条提醒
+    assert engine.confirm(task["task_id"], True, now=NOW)["status"] == DONE
+    assert len(engine.store.list_reminders("t1")) == 1
+
+
+def test_reminder_cancel_does_not_write(engine):
+    engine.handle_message("t2", "提醒我明天下午3点交简历", now=NOW)
+    task = engine.store.active_for_thread("t2")
+    assert task["status"] == AWAITING
+
+    task = engine.confirm(task["task_id"], False, now=NOW)
+    assert task["status"] == CANCELLED
+    assert engine.store.list_reminders("t2") == []
+
+
+def test_cancel_command(engine):
+    engine.handle_message("t3", "提醒我交简历", now=NOW)
+    turn = engine.handle_message("t3", "取消", now=NOW)
+    assert turn.task["status"] == CANCELLED
+    assert engine.store.active_for_thread("t3") is None
+
+
+def test_past_time_is_rejected(engine):
+    turn = engine.handle_message("t4", "提醒我今天9点开会", now=NOW)
+    assert turn.task["status"] == COLLECTING
+    assert "已经过去" in turn.reply
+    assert "when" in turn.task["missing_slots"]
+
+
+def test_confirmation_action_id_mismatch(engine):
+    engine.handle_message("t5", "提醒我明天下午3点交简历", now=NOW)
+    task = engine.store.active_for_thread("t5")
+    with pytest.raises(ConfirmationMismatch):
+        engine.confirm(task["task_id"], True, action_id="wrong", now=NOW)
+    assert engine.store.list_reminders("t5") == []
+
+
+def test_recurring_reminder(engine):
+    turn = engine.handle_message("t6", "每天8点提醒我喝水", now=NOW)
+    assert turn.task["status"] == AWAITING
+    assert turn.task["slots"]["recurrence"] == "daily"
+    assert "定时提醒" in turn.reply
+
+    task = engine.confirm(turn.task["task_id"], True, now=NOW)
+    assert task["status"] == DONE
+    reminder = engine.store.list_reminders("t6")[0]
+    assert reminder["recurrence"] == "daily"
+    assert reminder["content"] == "喝水"
+
+
+def test_slash_commands(engine):
+    turn = engine.handle_message("cmd", "/remind 明天下午3点交简历", now=NOW)
+    assert turn.task["status"] == AWAITING
+
+    turn = engine.handle_message("cmd", "/cancel task", now=NOW)
+    assert turn.task["status"] == CANCELLED
+    assert engine.store.list_reminders("cmd") == []
+
+
+# ---------------------------------------------------------------- 偏好：多轮 + 长期记忆
+
+def test_preference_multi_turn_writes_memory_after_confirm(engine):
+    turn = engine.handle_message("p1", "记住", now=NOW)
+    assert turn.task["status"] == COLLECTING
+    assert set(turn.task["missing_slots"]) == {"topic", "preference"}
+
+    turn = engine.handle_message("p1", "音乐偏好", now=NOW)
+    assert turn.task["slots"]["topic"] == "音乐偏好"
+    assert turn.task["missing_slots"] == ["preference"]
+
+    turn = engine.handle_message("p1", "睡前听安静的歌", now=NOW)
+    assert turn.task["status"] == AWAITING
+    assert engine.memory.list() == []          # 确认前不写
+
+    task = engine.confirm(turn.task["task_id"], True, now=NOW)
+    assert task["status"] == DONE
+    items = engine.memory.list()
+    assert len(items) == 1
+    assert items[0]["key"] == "音乐偏好"
+    assert items[0]["value"] == "睡前听安静的歌"
+
+
+def test_preference_can_be_extracted_in_one_message(engine):
+    turn = engine.handle_message("p2", "记住我喜欢民谣", now=NOW)
+    assert turn.task["status"] == AWAITING
+    assert turn.task["slots"]["topic"] == "喜好"
+    assert turn.task["slots"]["preference"] == "喜欢民谣"
+
+
+# ---------------------------------------------------------------- DAG
+
+def _sample_core(monkeypatch, calls):
+    def top(limit=5):
+        calls.append("top_songs")
+        return "[('A', 'X', 10), ('B', 'Y', 5)]"
+
+    def recent(limit=5):
+        calls.append("recent_songs")
+        return "[('B', 'Y', 3)]"
+
+    def chats(limit=5):
+        calls.append("recent_chats")
+        return "[('小林', 2, '2026-12-01 10:00:00')]"
+
+    monkeypatch.setattr(task_engine.core, "get_most_played", top)
+    monkeypatch.setattr(task_engine.core, "get_recent_played", recent)
+    monkeypatch.setattr(task_engine.core, "get_recent_chat_partners", chats)
+
+
+def test_weekly_digest_runs_dag(engine, monkeypatch):
+    calls = []
+    _sample_core(monkeypatch, calls)
+
+    turn = engine.handle_message("d1", "帮我做这周的周报", now=NOW)
+    task = turn.task
+    assert task["status"] == DONE
+    assert calls == ["top_songs", "recent_songs", "recent_chats"]
+    assert all(s["status"] == "done" for s in task["steps"])
+    compose = next(s for s in task["steps"] if s["id"] == "compose")
+    assert compose["result"] is not None
+    assert "周报" in turn.reply
+    assert "A" in turn.reply and "小林" in turn.reply
+
+
+def test_weekly_digest_failure_stops_task(engine, monkeypatch):
+    def broken(limit=5):
+        raise TimeoutError("read timed out")
+
+    monkeypatch.setattr(task_engine.core, "get_most_played", broken)
+
+    turn = engine.handle_message("d2", "周报", now=NOW)
+    assert turn.task["status"] == FAILED
+    assert "失败" in turn.reply
+    assert "top_songs" in turn.task["error"] or "查询累计" in turn.task["error"]
+
+
+# ---------------------------------------------------------------- 持久化
+
+def test_task_state_survives_engine_restart(tmp_path):
+    db = str(tmp_path / "tasks.sqlite")
+    mem = PreferenceStore(str(tmp_path / "memory.sqlite"))
+    first = TaskEngine(db, memory=mem, now_fn=lambda: NOW)
+    first.handle_message("persist", "提醒我交简历", now=NOW)
+
+    second = TaskEngine(db, memory=mem, now_fn=lambda: NOW)
+    active = second.store.active_for_thread("persist")
+    assert active is not None
+    assert active["slots"]["content"] == "交简历"
+
+    turn = second.handle_message("persist", "明天下午3点", now=NOW)
+    assert turn.task["status"] == AWAITING

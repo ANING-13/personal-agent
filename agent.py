@@ -5,24 +5,39 @@
 工具（精确查询已拆成窄工具，参数结构化——模型只填值、不写 SQL）：
   · most_played / recent_played / songs_by_singer / song_stats —— 听歌精确查询
   · search_songs  —— 听歌语义检索（"很丧/治愈的歌"）
-  · chat_with / search_messages —— 聊天精确查询
+  · chat_with / search_messages / recent_chats —— 聊天精确查询
   · search_chat  —— 聊天语义检索（"我记得谁提过实习内推"）
 
 核心思路「结构化 + 非结构化混合」：精确字段走 SQL（窄工具），模糊语义走向量。
 工具的真实逻辑在 core.py，本文件只做 LangChain 的 @tool 包装（同套逻辑 MCP 侧见 mcp_server.py）。
+
+Agent 是懒加载的：Web 服务启动时不需要 DEEPSEEK_API_KEY，只有真正发起普通对话才构建。
+长期记忆通过 MemoryMiddleware 注入系统提示，每轮读取最新偏好。
 """
 import os
 import sqlite3
 import uuid
-from langchain_core.tools import tool
+
 from langchain.agents import create_agent
+from langchain_core.tools import tool
 from langgraph.checkpoint.sqlite import SqliteSaver
 
 from core import (
-    model,
+    get_model,
     get_most_played, get_recent_played, get_songs_by_singer, get_song_stats,
-    search_songs_semantic, get_chat_with, search_messages_kw, search_chat_semantic,
+    search_songs_semantic, get_chat_with, search_messages_kw,
+    get_recent_chat_partners, search_chat_semantic,
 )
+from memory_store import MemoryMiddleware, get_default_store
+
+_BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def _checkpoint_path() -> str:
+    value = os.environ.get("CHECKPOINT_DB_PATH")
+    if not value:
+        return os.path.join(_BASE_DIR, "checkpoints.sqlite")
+    return value if os.path.isabs(value) else os.path.join(_BASE_DIR, value)
 
 
 @tool
@@ -73,45 +88,70 @@ def search_messages(keyword: str, limit: int = 10) -> str:
 
 
 @tool
+def recent_chats(limit: int = 5) -> str:
+    """查最近和哪些聊天对象聊过、各多少条、最后一次是什么时候。
+    用在「最近和谁聊天」「这周和谁聊得多」这类按聊天对象聚合的问题。"""
+    return get_recent_chat_partners(limit)
+
+
+@tool
 def search_chat(question: str) -> str:
     """按语义（话题/内容）检索我的聊天记录。适合模糊问题，如"我记得谁提过找工作的事"
     "关于考研我们聊过什么"；不适合精确查询（那用 chat_with / search_messages）。"""
     return search_chat_semantic(question)
 
 
-# 持久化 checkpoint：执行状态落到 sqlite 文件，进程重启后 thread 的完整轨迹仍在。
-# 用构造函数传一个长驻连接（from_conn_string 是上下文管理器，退出就关连接，不适合长驻进程）。
-_checkpoint_conn = sqlite3.connect(
-    os.path.join(os.path.dirname(os.path.abspath(__file__)), "checkpoints.sqlite"),
-    check_same_thread=False,
-)
-checkpointer = SqliteSaver(_checkpoint_conn)
-checkpointer.setup()
-
-agent = create_agent(
-    model,
-    [most_played, recent_played, songs_by_singer, song_stats,
-     search_songs, chat_with, search_messages, search_chat],
-    checkpointer=checkpointer,
-    system_prompt=(
-        "你是我的个人知识库助手。我的数据有两类：\n"
-        "【听歌记录】\n"
-        "- 精确问题：最常听什么→most_played、最近在听→recent_played、"
-        "听过某歌手吗→songs_by_singer、某首歌放了几次→song_stats\n"
-        "- 模糊/风格问题（很丧、治愈、燃、适合什么场景）→ search_songs 语义检索\n"
-        "【聊天记录】\n"
-        "- 精确问题：我和谁聊了什么→chat_with、按关键词找某句话→search_messages\n"
-        "- 模糊/话题问题（我记得谁提过某件事、关于某话题聊了什么）→ search_chat 语义检索\n"
-        "查不到就说没查到，不要编。\n"
-        "· 一次工具调用能拿到答案就立刻回答，不要为了确认反复调用工具。\n"
-        "· 回答尽量引用具体记录（歌名/聊天对象/时间）；检索结果不完整或拿不准时明说，不要补全。"
-    ),
+SYSTEM_PROMPT = (
+    "你是我的个人知识库助手。我的数据有两类：\n"
+    "【听歌记录】\n"
+    "- 精确问题：最常听什么→most_played、最近在听→recent_played、"
+    "听过某歌手吗→songs_by_singer、某首歌放了几次→song_stats\n"
+    "- 模糊/风格问题（很丧、治愈、燃、适合什么场景）→ search_songs 语义检索\n"
+    "【聊天记录】\n"
+    "- 精确问题：我和谁聊了什么→chat_with、按关键词找某句话→search_messages、"
+    "最近和谁聊得多→recent_chats\n"
+    "- 模糊/话题问题（我记得谁提过某件事、关于某话题聊了什么）→ search_chat 语义检索\n"
+    "查不到就说没查到，不要编。\n"
+    "· 一次工具调用能拿到答案就立刻回答，不要为了确认反复调用工具。\n"
+    "· 回答尽量引用具体记录（歌名/聊天对象/时间）；检索结果不完整或拿不准时明说，不要补全。\n"
+    "· 如果系统提示里有【长期记忆】，回答时遵守那些已确认的用户偏好，不要编造未记录的偏好。"
 )
 
+_checkpoint_conn = None
+_agent = None
 
-if __name__ == "__main__":
+
+def build_agent():
+    """构建 Agent（会真正读取模型密钥、打开 checkpoint 库）。"""
+    global _checkpoint_conn
+    path = _checkpoint_path()
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    # 用构造函数传一个长驻连接（from_conn_string 是上下文管理器，退出就关连接，不适合长驻进程）。
+    _checkpoint_conn = sqlite3.connect(path, check_same_thread=False)
+    checkpointer = SqliteSaver(_checkpoint_conn)
+    checkpointer.setup()
+    return create_agent(
+        get_model(),
+        [most_played, recent_played, songs_by_singer, song_stats,
+         search_songs, chat_with, search_messages, recent_chats, search_chat],
+        checkpointer=checkpointer,
+        middleware=[MemoryMiddleware(get_default_store())],
+        system_prompt=SYSTEM_PROMPT,
+    )
+
+
+def get_agent():
+    """懒加载单例；没有 DEEPSEEK_API_KEY 时只会在第一次普通对话时报错。"""
+    global _agent
+    if _agent is None:
+        _agent = build_agent()
+    return _agent
+
+
+def _run_cli():
     conversions = {}
     current = None
+    agent = get_agent()
     while True:
         question = input("你：").strip()
         if question.lower() in ["/exit", "/quit"]:
@@ -152,3 +192,7 @@ if __name__ == "__main__":
                         print(f"[回答] {m.content}")
                 elif m.type == "tool":
                     print(f"[工具返回] {m.content}")
+
+
+if __name__ == "__main__":
+    _run_cli()

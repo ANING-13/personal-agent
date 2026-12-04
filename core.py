@@ -29,7 +29,14 @@ def _song_store():
 def _chat_store():
     return load_vectorstore(CHAT_INDEX_PATH, max_retries=0)
 
-model = ChatDeepSeek(model="deepseek-chat")
+@lru_cache(maxsize=1)
+def get_model() -> ChatDeepSeek:
+    """懒加载对话模型。
+
+    import core 时不要求 DEEPSEEK_API_KEY 存在：Web 服务可以先启动，
+    任务引擎 / 记忆管理不依赖 LLM；只有真正发起普通对话时才需要密钥。
+    """
+    return ChatDeepSeek(model="deepseek-chat")
 
 
 def _query(sql: str, params: tuple = ()) -> str:
@@ -56,7 +63,7 @@ def _expand_query(question: str) -> str:
         "只输出改写后的查询，不要解释。\n原句：" + question
     )
     try:
-        resp = call_with_retry("expand_query", model.invoke, prompt,
+        resp = call_with_retry("expand_query", get_model().invoke, prompt,
                                max_attempts=2, raise_on_failure=True)
         return (resp.content or question).strip() or question
     except Exception:
@@ -121,6 +128,18 @@ def search_messages_kw(keyword: str, limit: int = 10) -> str:
         "SELECT sender, chat_partner, content, msg_time FROM messages "
         "WHERE content LIKE ? ORDER BY msg_time DESC LIMIT ?",
         (f"%{keyword}%", limit), name="search_messages",
+    )
+
+
+def get_recent_chat_partners(limit: int = 5) -> str:
+    """最近和哪些聊天对象聊过、各多少条、最后一次是什么时候。
+
+    周报 / 回顾类任务需要「对象维度」的聚合；单条 search_messages 做不到。
+    """
+    return _run_sql(
+        "SELECT chat_partner, COUNT(*) AS msg_count, MAX(msg_time) AS last_time "
+        "FROM messages GROUP BY chat_partner ORDER BY last_time DESC LIMIT ?",
+        (limit,), name="recent_chats",
     )
 
 

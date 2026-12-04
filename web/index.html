@@ -1,0 +1,704 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Personal Data Agent</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f3f6fb;
+    --surface: #ffffff;
+    --surface-2: #edf2f9;
+    --surface-3: #e3eaf5;
+    --text: #172033;
+    --muted: #667085;
+    --border: #d8e1ee;
+    --accent: #2563eb;
+    --accent-soft: #dbeafe;
+    --ok: #0f9f6e;
+    --ok-soft: #d8f5e9;
+    --warn: #b45309;
+    --warn-soft: #fff1d6;
+    --danger: #dc2626;
+    --danger-soft: #fee2e2;
+    --shadow: 0 14px 40px rgba(23, 32, 51, .08);
+    --radius: 18px;
+    font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0a1020;
+      --surface: #121a2e;
+      --surface-2: #1a2440;
+      --surface-3: #223052;
+      --text: #e8eefc;
+      --muted: #9aa7c2;
+      --border: #263352;
+      --accent: #60a5fa;
+      --accent-soft: #1e3a5f;
+      --ok: #34d399;
+      --ok-soft: #123b31;
+      --warn: #fbbf24;
+      --warn-soft: #3b2a0d;
+      --danger: #f87171;
+      --danger-soft: #3b1518;
+      --shadow: 0 18px 50px rgba(0, 0, 0, .35);
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text); }
+  body { font-size: 14px; line-height: 1.55; }
+  button, textarea { font: inherit; }
+  button { cursor: pointer; }
+  .topbar {
+    position: sticky; top: 0; z-index: 10;
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding: 14px 22px;
+    background: color-mix(in srgb, var(--bg) 86%, transparent);
+    backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--border);
+  }
+  .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .logo {
+    width: 42px; height: 42px; border-radius: 13px; display: grid; place-items: center;
+    background: linear-gradient(135deg, #2563eb, #7c3aed);
+    color: #fff; font-weight: 800; letter-spacing: .5px; flex: 0 0 auto;
+    box-shadow: 0 8px 20px rgba(37, 99, 235, .28);
+  }
+  .brand h1 { margin: 0; font-size: 17px; line-height: 1.2; }
+  .brand p { margin: 2px 0 0; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .top-actions { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); display: inline-block; }
+  .dot.ok { background: var(--ok); box-shadow: 0 0 0 4px var(--ok-soft); }
+  .dot.warn { background: var(--warn); box-shadow: 0 0 0 4px var(--warn-soft); }
+  .dot.bad { background: var(--danger); box-shadow: 0 0 0 4px var(--danger-soft); }
+  #healthText { color: var(--muted); font-size: 12px; }
+  .layout {
+    display: grid; grid-template-columns: minmax(0, 1fr) 370px; gap: 18px;
+    max-width: 1320px; margin: 0 auto; padding: 18px 22px 28px;
+    align-items: start;
+  }
+  .chat-panel {
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    box-shadow: var(--shadow); display: flex; flex-direction: column;
+    min-height: calc(100vh - 132px); max-height: calc(100vh - 132px); overflow: hidden;
+  }
+  .chat-head {
+    display: flex; justify-content: space-between; gap: 12px; align-items: center;
+    padding: 13px 18px; border-bottom: 1px solid var(--border); background: var(--surface);
+  }
+  #threadLabel { color: var(--muted); font-size: 12px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+  .hint { color: var(--muted); font-size: 11px; }
+  .messages { flex: 1; overflow-y: auto; padding: 20px 20px 8px; scroll-behavior: smooth; }
+  .msg { display: flex; margin: 0 0 15px; }
+  .msg.user { justify-content: flex-end; }
+  .msg .bubble {
+    max-width: min(76ch, 86%); padding: 11px 14px; border-radius: 15px;
+    white-space: pre-wrap; word-break: break-word; border: 1px solid transparent;
+  }
+  .msg.user .bubble { background: var(--accent); color: #fff; border-bottom-right-radius: 5px; }
+  .msg.assistant .bubble { background: var(--surface-2); border-color: var(--border); border-bottom-left-radius: 5px; }
+  .msg.system .bubble { background: var(--surface); border-color: var(--border); border-left: 3px solid var(--accent); color: var(--muted); }
+  .msg .meta { color: var(--muted); font-size: 11px; margin-top: 5px; }
+  .msg .bubble details { margin-top: 8px; font-size: 12px; color: var(--muted); }
+  .msg .bubble summary { cursor: pointer; user-select: none; }
+  .msg .bubble pre {
+    margin: 6px 0 0; padding: 8px 10px; border-radius: 9px; overflow-x: auto;
+    background: color-mix(in srgb, var(--surface-3) 70%, transparent); font-size: 11px;
+  }
+  .welcome { color: var(--muted); font-size: 13px; }
+  .welcome b { color: var(--text); }
+  .quick { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 20px 12px; }
+  .chip {
+    border: 1px solid var(--border); background: var(--surface); color: var(--text);
+    padding: 7px 11px; border-radius: 999px; font-size: 12px; transition: .15s ease;
+  }
+  .chip:hover { border-color: var(--accent); color: var(--accent); transform: translateY(-1px); }
+  .composer { display: flex; gap: 10px; align-items: flex-end; padding: 12px 16px 16px; border-top: 1px solid var(--border); }
+  .composer textarea {
+    flex: 1; resize: none; min-height: 46px; max-height: 160px;
+    padding: 12px 13px; border-radius: 13px; border: 1px solid var(--border);
+    background: var(--surface-2); color: var(--text); outline: none; line-height: 1.5;
+  }
+  .composer textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .btn {
+    border: 1px solid var(--border); background: var(--surface); color: var(--text);
+    padding: 9px 13px; border-radius: 11px; font-weight: 600; font-size: 13px;
+    transition: .15s ease;
+  }
+  .btn:hover { transform: translateY(-1px); }
+  .btn:disabled { opacity: .55; cursor: not-allowed; transform: none; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.danger { background: var(--danger-soft); border-color: color-mix(in srgb, var(--danger) 35%, var(--border)); color: var(--danger); }
+  .btn.ghost { background: transparent; }
+  #send { min-width: 78px; height: 46px; }
+  .error {
+    margin: 0 16px 14px; padding: 10px 12px; border-radius: 11px;
+    background: var(--danger-soft); color: var(--danger); font-size: 12px;
+    border: 1px solid color-mix(in srgb, var(--danger) 30%, var(--border));
+  }
+  .side { display: flex; flex-direction: column; gap: 14px; position: sticky; top: 86px; }
+  .card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    box-shadow: var(--shadow); padding: 15px 16px;
+  }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+  .card h2 { margin: 0; font-size: 13px; letter-spacing: .02em; }
+  .card .empty { color: var(--muted); font-size: 12px; margin: 6px 0 0; line-height: 1.6; }
+  .task-title { font-size: 15px; font-weight: 700; margin: 2px 0 10px; }
+  .badge {
+    font-size: 11px; padding: 3px 8px; border-radius: 999px; font-weight: 700; white-space: nowrap;
+    background: var(--surface-2); color: var(--muted);
+  }
+  .badge.collecting { background: var(--accent-soft); color: var(--accent); }
+  .badge.running { background: var(--accent-soft); color: var(--accent); }
+  .badge.awaiting_confirmation { background: var(--warn-soft); color: var(--warn); }
+  .badge.done { background: var(--ok-soft); color: var(--ok); }
+  .badge.failed { background: var(--danger-soft); color: var(--danger); }
+  .badge.cancelled { background: var(--surface-3); color: var(--muted); }
+  .slots { display: grid; gap: 7px; margin: 8px 0 12px; }
+  .slot { display: flex; justify-content: space-between; gap: 12px; padding: 7px 9px; border-radius: 9px; background: var(--surface-2); font-size: 12px; }
+  .slot-label { color: var(--muted); flex: 0 0 auto; }
+  .slot-value { text-align: right; word-break: break-word; }
+  .slot.missing .slot-value { color: var(--warn); }
+  .slot.filled .slot-value { font-weight: 600; }
+  .steps { margin: 6px 0 12px; }
+  .step { display: flex; gap: 10px; position: relative; padding: 7px 0; }
+  .step:not(:last-child)::before {
+    content: ""; position: absolute; left: 9px; top: 27px; bottom: -3px;
+    width: 2px; background: var(--border); border-radius: 2px;
+  }
+  .step-icon {
+    position: relative; z-index: 1; width: 20px; height: 20px; border-radius: 50%;
+    display: grid; place-items: center; font-size: 11px; font-weight: 800;
+    background: var(--surface-2); color: var(--muted); flex: 0 0 auto;
+    border: 1px solid var(--border);
+  }
+  .step.done .step-icon { background: var(--ok-soft); color: var(--ok); border-color: color-mix(in srgb, var(--ok) 30%, var(--border)); }
+  .step.failed .step-icon { background: var(--danger-soft); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 30%, var(--border)); }
+  .step.running .step-icon { background: var(--accent-soft); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 30%, var(--border)); }
+  .step-body { min-width: 0; padding-top: 1px; }
+  .step-label { display: block; font-size: 12.5px; }
+  .step-deps { display: block; color: var(--muted); font-size: 11px; margin-top: 1px; }
+  .step-tag {
+    display: inline-block; margin-top: 3px; font-size: 10px; font-weight: 700;
+    color: var(--warn); background: var(--warn-soft); padding: 1px 6px; border-radius: 999px;
+  }
+  .result {
+    white-space: pre-wrap; word-break: break-word; font-size: 12px; color: var(--muted);
+    background: var(--surface-2); border-radius: 10px; padding: 10px; margin-top: 8px;
+    max-height: 220px; overflow-y: auto;
+  }
+  .error-box {
+    white-space: pre-wrap; font-size: 12px; color: var(--danger);
+    background: var(--danger-soft); border-radius: 10px; padding: 10px; margin-top: 8px;
+  }
+  .pending {
+    margin-top: 10px; padding: 11px; border-radius: 12px;
+    background: var(--warn-soft); border: 1px solid color-mix(in srgb, var(--warn) 28%, var(--border));
+  }
+  .pending-label { font-size: 11px; font-weight: 800; color: var(--warn); letter-spacing: .04em; }
+  .pending-preview { font-size: 12.5px; margin: 5px 0 9px; white-space: pre-wrap; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .actions .btn { padding: 8px 11px; font-size: 12px; }
+  .mem-list, .rem-list { display: grid; gap: 7px; margin-top: 8px; }
+  .mem-item {
+    display: flex; align-items: flex-start; gap: 8px; padding: 8px 9px;
+    border-radius: 10px; background: var(--surface-2); font-size: 12px;
+  }
+  .mem-text { flex: 1; min-width: 0; }
+  .mem-key { font-weight: 700; display: block; }
+  .mem-val { color: var(--muted); display: block; word-break: break-word; }
+  .icon-btn {
+    border: 0; background: transparent; color: var(--muted); padding: 2px 4px;
+    border-radius: 6px; font-size: 13px; line-height: 1;
+  }
+  .icon-btn:hover { color: var(--danger); background: var(--danger-soft); }
+  .rem-item { padding: 8px 9px; border-radius: 10px; background: var(--surface-2); font-size: 12px; }
+  .rem-content { font-weight: 600; word-break: break-word; }
+  .rem-when { color: var(--muted); font-size: 11px; margin-top: 2px; }
+  .note { color: var(--muted); font-size: 11px; margin: 4px 0 0; }
+  @media (max-width: 980px) {
+    .layout { grid-template-columns: 1fr; padding: 14px; }
+    .chat-panel { min-height: 68vh; max-height: none; }
+    .side { position: static; }
+    .brand p { display: none; }
+    #healthText { display: none; }
+  }
+  @media (max-width: 560px) {
+    .topbar { padding: 11px 14px; }
+    .layout { padding: 10px; }
+    .messages { padding: 14px 14px 4px; }
+    .quick { padding: 4px 14px 10px; }
+    .composer { padding: 10px 12px 12px; }
+    .msg .bubble { max-width: 92%; }
+  }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="logo">PA</div>
+    <div>
+      <h1>Personal Data Agent</h1>
+      <p>混合检索 · 多轮任务（槽位 + DAG）· 写操作确认 · 长期记忆</p>
+    </div>
+  </div>
+  <div class="top-actions">
+    <span id="healthDot" class="dot"></span>
+    <span id="healthText">检查服务…</span>
+    <button id="newThread" class="btn ghost" type="button">新对话</button>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="chat-panel">
+    <div class="chat-head">
+      <span id="threadLabel">新对话</span>
+      <span class="hint">Enter 发送 · Shift+Enter 换行</span>
+    </div>
+    <div id="messages" class="messages" aria-live="polite"></div>
+    <div id="quick" class="quick">
+      <button class="chip" type="button">提醒我明天下午3点交实习简历</button>
+      <button class="chip" type="button">记住：音乐偏好=睡前听安静的歌</button>
+      <button class="chip" type="button">帮我做这周的周报</button>
+      <button class="chip" type="button">我最常听哪个歌手？</button>
+    </div>
+    <form id="composer" class="composer">
+      <textarea id="input" rows="2" placeholder="说点什么…例如：提醒我周五上午10点交材料"></textarea>
+      <button id="send" class="btn primary" type="submit">发送</button>
+    </form>
+    <div id="error" class="error" hidden></div>
+  </section>
+
+  <aside class="side">
+    <section class="card" id="taskCard"></section>
+    <section class="card" id="memoryCard"></section>
+    <section class="card" id="reminderCard"></section>
+  </aside>
+</main>
+
+<script>
+  const SLOT_LABELS = {
+    create_reminder: { content: "提醒内容", when: "提醒时间" },
+    save_preference: { topic: "偏好类别", preference: "偏好内容" },
+  };
+  const STATUS_TEXT = {
+    collecting: "收集中",
+    running: "执行中",
+    awaiting_confirmation: "待确认",
+    done: "已完成",
+    failed: "失败",
+    cancelled: "已取消",
+  };
+  const STEP_ICON = { done: "✓", failed: "✕", pending: "○", running: "●" };
+
+  const state = {
+    threadId: loadThread(),
+    task: null,
+    memory: [],
+    reminders: [],
+    busy: false,
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const messagesEl = $("messages");
+  const inputEl = $("input");
+  const sendEl = $("send");
+  const errorEl = $("error");
+  const taskCard = $("taskCard");
+  const memoryCard = $("memoryCard");
+  const reminderCard = $("reminderCard");
+
+  function loadThread() {
+    try { return localStorage.getItem("personal-agent-thread") || null; } catch { return null; }
+  }
+  function saveThread(id) {
+    try {
+      if (id) localStorage.setItem("personal-agent-thread", id);
+      else localStorage.removeItem("personal-agent-thread");
+    } catch { /* 隐私模式 / 禁用存储时忽略 */ }
+  }
+  function newId() {
+    try { return crypto.randomUUID().replaceAll("-", ""); }
+    catch { return "t" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+  }
+
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  async function api(path, options = {}) {
+    const resp = await fetch(path, {
+      headers: { "Content-Type": "application/json" },
+      ...options,
+    });
+    let data = {};
+    try { data = await resp.json(); } catch { /* 空响应 */ }
+    if (!resp.ok) {
+      const detail = data && data.detail ? data.detail : `HTTP ${resp.status}`;
+      throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+    }
+    return data;
+  }
+
+  function addMessage(role, text, extra) {
+    const wrap = el("div", `msg ${role}`);
+    const bubble = el("div", "bubble");
+    bubble.textContent = text;
+    wrap.append(bubble);
+    if (extra) {
+      const meta = el("div", "meta", extra);
+      wrap.append(meta);
+    }
+    messagesEl.append(wrap);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+    return wrap;
+  }
+
+  function addToolCalls(toolCalls) {
+    if (!toolCalls || !toolCalls.length) return;
+    const wrap = el("div", "msg assistant");
+    const bubble = el("div", "bubble");
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = `本轮工具调用（${toolCalls.length}）`;
+    const pre = document.createElement("pre");
+    pre.textContent = toolCalls
+      .map((t) => `${t.name}(${JSON.stringify(t.args || {})})`)
+      .join("\n");
+    details.append(summary, pre);
+    bubble.append(details);
+    wrap.append(bubble);
+    messagesEl.append(wrap);
+  }
+
+  function setBusy(busy) {
+    state.busy = busy;
+    sendEl.disabled = busy;
+    sendEl.textContent = busy ? "处理中…" : "发送";
+  }
+
+  function showError(message) {
+    errorEl.textContent = message;
+    errorEl.hidden = false;
+    clearTimeout(showError._timer);
+    showError._timer = setTimeout(() => { errorEl.hidden = true; }, 8000);
+  }
+
+  function statusBadge(status) {
+    return el("span", `badge ${status}`, STATUS_TEXT[status] || status);
+  }
+
+  function renderTask() {
+    taskCard.innerHTML = "";
+    const head = el("div", "card-head");
+    head.append(el("h2", "", "当前任务"));
+    if (state.task) head.append(statusBadge(state.task.status));
+    taskCard.append(head);
+
+    if (!state.task) {
+      taskCard.append(el("p", "empty",
+        "还没有任务。试试「提醒我明天下午3点交实习简历」或「记住：音乐偏好=睡前听安静的歌」。"));
+      return;
+    }
+
+    const task = state.task;
+    taskCard.append(el("div", "task-title", task.title || task.kind));
+
+    const labels = SLOT_LABELS[task.kind] || {};
+    if (Object.keys(labels).length) {
+      const slots = el("div", "slots");
+      for (const [key, label] of Object.entries(labels)) {
+        const raw = task.slots ? task.slots[key] : null;
+        const value = raw
+          ? (key === "when" ? (task.slots.when_label || raw) : raw)
+          : "待补充";
+        const row = el("div", `slot ${raw ? "filled" : "missing"}`);
+        row.append(el("span", "slot-label", label));
+        row.append(el("span", "slot-value", value));
+        slots.append(row);
+      }
+      taskCard.append(slots);
+    }
+
+    const steps = el("div", "steps");
+    (task.steps || []).forEach((step) => {
+      const row = el("div", `step ${step.status || "pending"}`);
+      row.append(el("span", "step-icon", STEP_ICON[step.status] || "○"));
+      const body = el("div", "step-body");
+      body.append(el("span", "step-label", step.label));
+      if (step.depends_on && step.depends_on.length) {
+        body.append(el("span", "step-deps", `依赖：${step.depends_on.join("、")}`));
+      }
+      if (step.requires_confirmation) {
+        body.append(el("span", "step-tag", "写操作 · 需确认"));
+      }
+      row.append(body);
+      steps.append(row);
+    });
+    if (task.steps && task.steps.length) taskCard.append(steps);
+
+    if (task.result) taskCard.append(el("div", "result", task.result));
+    if (task.error) taskCard.append(el("div", "error-box", task.error));
+
+    const pending = task.pending_action;
+    if (task.status === "awaiting_confirmation" && pending) {
+      const box = el("div", "pending");
+      box.append(el("div", "pending-label", "待确认的写操作"));
+      box.append(el("div", "pending-preview", pending.preview || ""));
+      const actions = el("div", "actions");
+      const yes = el("button", "btn primary", "确认执行");
+      yes.type = "button";
+      yes.onclick = () => decide(task.task_id, true);
+      const no = el("button", "btn ghost", "取消任务");
+      no.type = "button";
+      no.onclick = () => decide(task.task_id, false);
+      actions.append(yes, no);
+      box.append(actions);
+      taskCard.append(box);
+    } else if (task.status === "collecting") {
+      const actions = el("div", "actions");
+      const cancel = el("button", "btn ghost", "取消任务");
+      cancel.type = "button";
+      cancel.onclick = () => cancelTask(task.task_id);
+      actions.append(cancel);
+      taskCard.append(actions);
+    }
+  }
+
+  function renderMemory() {
+    memoryCard.innerHTML = "";
+    const head = el("div", "card-head");
+    head.append(el("h2", "", "长期记忆 · 用户偏好"));
+    head.append(el("span", "badge", `${state.memory.length} 条`));
+    memoryCard.append(head);
+
+    if (!state.memory.length) {
+      memoryCard.append(el("p", "empty", "还没有确认过的偏好。通过对话任务写入，写之前会先让你确认。"));
+      return;
+    }
+    const list = el("div", "mem-list");
+    for (const item of state.memory) {
+      const row = el("div", "mem-item");
+      const text = el("div", "mem-text");
+      text.append(el("span", "mem-key", item.key));
+      text.append(el("span", "mem-val", item.value));
+      const del = el("button", "icon-btn", "✕");
+      del.type = "button";
+      del.title = "删除这条偏好";
+      del.onclick = () => deleteMemory(item.key);
+      row.append(text, del);
+      list.append(row);
+    }
+    memoryCard.append(list);
+    memoryCard.append(el("p", "note", "新增只走「确认后写入」；这里只能查看和删除。"));
+  }
+
+  function renderReminders() {
+    reminderCard.innerHTML = "";
+    const head = el("div", "card-head");
+    head.append(el("h2", "", "提醒"));
+    head.append(el("span", "badge", `${state.reminders.length} 条`));
+    reminderCard.append(head);
+
+    if (!state.reminders.length) {
+      reminderCard.append(el("p", "empty", "还没有提醒。创建提醒同样需要你确认后才会写入。"));
+      return;
+    }
+    const list = el("div", "rem-list");
+    for (const item of state.reminders) {
+      const row = el("div", "rem-item");
+      row.append(el("div", "rem-content", item.content));
+      const when = String(item.remind_at || "").replace("T", " ");
+      const recurrence = item.recurrence === "daily" ? " · 每天"
+        : item.recurrence === "weekly" ? " · 每周"
+        : "";
+      row.append(el("div", "rem-when", `${when}${recurrence} · ${item.status}`));
+      list.append(row);
+    }
+    reminderCard.append(list);
+  }
+
+  function renderAll() {
+    renderTask();
+    renderMemory();
+    renderReminders();
+    $("threadLabel").textContent = state.threadId ? `thread ${state.threadId.slice(0, 10)}…` : "新对话";
+  }
+
+  function applyServerState(data) {
+    if (Object.prototype.hasOwnProperty.call(data, "task")) state.task = data.task;
+    if (Array.isArray(data.memory)) state.memory = data.memory;
+    if (Array.isArray(data.reminders)) state.reminders = data.reminders;
+    renderAll();
+  }
+
+  async function sendMessage(text) {
+    text = (text || "").trim();
+    if (!text || state.busy) return;
+    addMessage("user", text);
+    inputEl.value = "";
+    inputEl.style.height = "auto";
+    setBusy(true);
+    try {
+      const data = await api("/api/chat", {
+        method: "POST",
+        body: JSON.stringify({ message: text, thread_id: state.threadId }),
+      });
+      if (data.thread_id && data.thread_id !== state.threadId) {
+        state.threadId = data.thread_id;
+        saveThread(state.threadId);
+      }
+      addMessage("assistant", data.reply || "（没有返回内容）",
+        data.mode === "agent" ? "普通对话 · Agent" : "任务引擎");
+      addToolCalls(data.tool_calls);
+      applyServerState(data);
+    } catch (err) {
+      addMessage("system", `请求失败：${err.message}`);
+      showError(err.message);
+    } finally {
+      setBusy(false);
+      inputEl.focus();
+    }
+  }
+
+  async function decide(taskId, approved) {
+    if (state.busy) return;
+    const pending = state.task && state.task.pending_action;
+    setBusy(true);
+    try {
+      const data = await api(`/api/tasks/${encodeURIComponent(taskId)}/confirm`, {
+        method: "POST",
+        body: JSON.stringify({
+          approved,
+          action_id: pending ? pending.action_id : null,
+        }),
+      });
+      addMessage("system", data.reply || (approved ? "已执行。" : "已取消。"));
+      applyServerState(data);
+    } catch (err) {
+      addMessage("system", `确认失败：${err.message}`);
+      showError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function cancelTask(taskId) {
+    if (state.busy) return;
+    setBusy(true);
+    try {
+      const data = await api(`/api/tasks/${encodeURIComponent(taskId)}/cancel`, { method: "POST" });
+      addMessage("system", data.reply || "任务已取消。");
+      applyServerState(data);
+    } catch (err) {
+      addMessage("system", `取消失败：${err.message}`);
+      showError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteMemory(key) {
+    if (!confirm(`删除长期记忆「${key}」？`)) return;
+    try {
+      const data = await api(`/api/memory/${encodeURIComponent(key)}`, { method: "DELETE" });
+      state.memory = data.items || [];
+      renderMemory();
+      addMessage("system", `已删除偏好：${key}`);
+    } catch (err) {
+      showError(err.message);
+    }
+  }
+
+  function newThread() {
+    state.threadId = null;
+    state.task = null;
+    saveThread(null);
+    messagesEl.innerHTML = "";
+    renderWelcome();
+    renderAll();
+    api("/api/reminders").then((data) => {
+      state.reminders = data.reminders || [];
+      renderReminders();
+    }).catch(() => {});
+    inputEl.focus();
+  }
+
+  function renderWelcome() {
+    const wrap = el("div", "msg assistant");
+    const bubble = el("div", "bubble welcome");
+    bubble.innerHTML =
+      "<b>你好，我是你的个人数据 Agent。</b><br>" +
+      "· 普通问题走混合检索：最常听什么、最近和谁聊天、有没有治愈的歌<br>" +
+      "· 任务会先收集槽位，再按 DAG 执行；涉及写操作时停下来等你确认<br>" +
+      "· 确认过的偏好会进入长期记忆，之后的普通对话会自动带上";
+    wrap.append(bubble);
+    messagesEl.append(wrap);
+  }
+
+  async function init() {
+    bind();
+    renderWelcome();
+
+    try {
+      const health = await api("/api/health");
+      const ok = health.status === "ok";
+      const llm = health.data && health.data.llm_configured;
+      $("healthDot").className = "dot " + (ok ? (llm ? "ok" : "warn") : "bad");
+      $("healthText").textContent = !ok ? "服务异常"
+        : llm ? "在线 · LLM 已配置" : "在线 · 仅任务模式";
+      $("healthDot").title = JSON.stringify(health.data || {}, null, 2);
+    } catch {
+      $("healthDot").className = "dot bad";
+      $("healthText").textContent = "无法连接服务";
+    }
+
+    try {
+      const mem = await api("/api/memory");
+      state.memory = mem.items || [];
+      if (state.threadId) {
+        const t = await api(`/api/threads/${encodeURIComponent(state.threadId)}`);
+        state.task = t.active_task || null;
+        state.reminders = t.reminders || [];
+        state.memory = t.memory || state.memory;
+      } else {
+        const rem = await api("/api/reminders");
+        state.reminders = rem.reminders || [];
+      }
+    } catch (err) {
+      showError(`初始化数据失败：${err.message}`);
+    }
+    renderAll();
+  }
+
+  function bind() {
+    $("composer").addEventListener("submit", (event) => {
+      event.preventDefault();
+      sendMessage(inputEl.value);
+    });
+    inputEl.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        sendMessage(inputEl.value);
+      }
+    });
+    inputEl.addEventListener("input", () => {
+      inputEl.style.height = "auto";
+      inputEl.style.height = Math.min(160, inputEl.scrollHeight) + "px";
+    });
+    $("newThread").addEventListener("click", newThread);
+    document.querySelectorAll("#quick .chip").forEach((chip) => {
+      chip.addEventListener("click", () => sendMessage(chip.textContent));
+    });
+  }
+
+  init();
+</script>
+</body>
+</html>

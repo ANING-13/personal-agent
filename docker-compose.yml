@@ -1,0 +1,24 @@
+services:
+  app:
+    build: .
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      # 默认跑示例数据；换真实数据时把 SEED_DEMO 设为 0，并把 kb.db / 索引放进 ./data
+      KB_DB_PATH: /app/data/demo.db
+      KB_SONG_INDEX_PATH: /app/data/demo_song_index
+      KB_CHAT_INDEX_PATH: /app/data/demo_chat_index
+      CHECKPOINT_DB_PATH: /app/data/checkpoints.sqlite
+      TASK_DB_PATH: /app/data/tasks.sqlite
+      MEMORY_DB_PATH: /app/data/memory.sqlite
+      SEED_DEMO: "1"
+    volumes:
+      # 命名卷由 Docker 管理，首次创建时会继承镜像里 /app/data 的 appuser 权限。
+      # 想直接挂宿主机目录（Linux 上注意 UID 权限）可换成：- ./data:/app/data
+      - pa-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  pa-data:

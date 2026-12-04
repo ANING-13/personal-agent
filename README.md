@@ -1,26 +1,29 @@
 # Personal Data Agent
 
-多源个人数据（听歌 / 聊天）的检索与工具编排 Agent：**精确问题走 SQL，模糊问题走向量**；同一套查询逻辑同时暴露为 LangChain function calling 和 MCP Server。
+多源个人数据（听歌 / 聊天）的检索与工具编排 Agent：**精确问题走 SQL，模糊问题走向量**；同一套查询逻辑同时暴露为 LangChain function calling、MCP Server、FastAPI / Web Demo。
 
-这不是一个“调 API + 聊天界面”的 demo。项目重点是四件事：**混合检索、窄工具设计、失败处理与状态恢复、可量化评测**。
+这不是一个“调 API + 聊天界面”的 demo。项目重点是六件事：**混合检索、窄工具设计、失败处理与状态恢复、多轮任务状态（槽位 + DAG）、写操作确认、长期记忆**，并且每项都有可运行的验证。
 
 ## 项目定位
 
 - **数据源**：网易云听歌记录、QQ 聊天记录（可扩展到微信 / 其他 IM）。
 - **查询方式**：结构化字段（播放次数、歌手、聊天对象）走 SQLite；风格 / 情绪 / 话题走 FAISS 语义检索。
-- **接入方式**：命令行 Agent + MCP Server；Claude Desktop、Cursor 等任意 MCP 宿主都能调用同一套工具。
-- **工程重点**：工具调用错误分类与重试、幂等缓存、审计日志、checkpoint 持久化、失败回放、分层评测。
+- **接入方式**：命令行 Agent、MCP Server、HTTP API + Web Demo；Claude Desktop、Cursor 等任意 MCP 宿主都能调用同一套工具。
+- **工程重点**：工具调用错误分类与重试、幂等缓存、审计日志、checkpoint 持久化、失败回放、分层评测；多轮任务用显式槽位 + DAG 管理，写操作必须人工确认；用户偏好写入长期记忆并跨线程注入。
 
 ## 核心设计
 
 | 决策 | 做法 | 为什么 |
 |---|---|---|
-| 窄工具，不让模型写 SQL | 8 个单意图工具，模型只填 `singer` / `name` / `limit` 等参数 | 语义口径锁死、`?` 参数化防注入、路由更稳、可单测 |
+| 窄工具，不让模型写 SQL | 9 个单意图工具，模型只填 `singer` / `name` / `limit` 等参数 | 语义口径锁死、`?` 参数化防注入、路由更稳、可单测 |
 | 混合检索 | 精确字段走 SQLite，模糊语义走 FAISS + BGE | 两种查询模式各用各的长处，不用向量硬扛精确条件 |
 | Query expansion | 检索前用 LLM 把场景话改写成关键词密集的查询 | 修复 query-document 词汇鸿沟（“适合运动” vs “健身/燃/节奏感”） |
-| 单一真相源 | `core.py` 放真实查询逻辑，`agent.py` / `mcp_server.py` 只做协议薄壳 | 修一次 bug 两处生效；业务层与协议层解耦 |
+| 单一真相源 | `core.py` 放真实查询逻辑，`agent.py` / `mcp_server.py` / `task_engine.py` 只做协议或编排 | 修一次 bug 多处生效；业务层与协议层解耦 |
 | 错误先分类 | `resilience.py` 区分暂时性 / 确定性错误 | 暂时性才重试；确定性立即失败；未知错误按确定性处理 |
 | Checkpoint + 回放 | LangGraph `SqliteSaver` 每步落盘；按 `checkpoint_id` 从失败前一步继续 | 进程重启可续聊；失败只重跑失败步骤，已成功步骤不重跑 |
+| 槽位 + DAG | 任务显式声明必填槽位和步骤依赖；缺什么问什么，状态落 SQLite | 多轮补信息不靠模型自由发挥；步骤依赖可解释、可回放 |
+| 写操作确认 | 写步骤执行前挂起，生成 `pending_action`；用户确认后才落库 | 模型不能“说写就写”；确认、幂等和审计都有明确边界 |
+| 长期记忆 | 用户确认的偏好写 `memory.sqlite`，每次模型调用前注入系统提示 | 跨 thread、跨进程记住“用户是谁”，不污染对话历史 |
 | 分层评测 | 检索层 Recall@k / MRR；Agent 层工具准确率 / 参数准确率 / 任务成功率 | 检索好 ≠ Agent 好，必须分开测 |
 
 ## 架构
@@ -38,8 +41,18 @@ flowchart LR
     G --> I[CLI]
     H --> J[Claude Desktop / Cursor]
     F --> K[resilience.py<br/>错误分类 / 重试 / 缓存 / 审计]
-    G --> L[SqliteSaver<br/>checkpoint]
+    G --> L[(checkpoints.sqlite)]
+    G --> M[MemoryMiddleware]
+    N[task_engine.py<br/>槽位 + DAG + 确认] --> O[(tasks.sqlite)]
+    N --> P[(memory.sqlite)]
+    N --> F
+    Q[service.py<br/>FastAPI] --> N
+    Q --> G
+    Q --> R[web/index.html<br/>Web Demo]
+    M --> P
 ```
+
+任务引擎和普通 Agent 是两个入口，由 `service.py` 按消息路由：命中“提醒 / 记住偏好 / 周报”等意图走任务引擎，其余交给普通 Agent。两条路径共享 `core.py` 的数据访问和 `memory.sqlite` 的长期记忆。
 
 ## 工具
 
@@ -52,6 +65,7 @@ flowchart LR
 | `search_songs` | 向量 | 按风格 / 情绪检索听歌记录 |
 | `chat_with` | SQL | 和某个聊天对象的最近消息 |
 | `search_messages` | SQL | 按精确关键词搜聊天记录 |
+| `recent_chats` | SQL | 最近和哪些对象聊过、各多少条 |
 | `search_chat` | 向量 | 按话题 / 语义检索聊天记录 |
 
 ## 快速开始
@@ -84,11 +98,11 @@ pip install -r requirements-qq.txt
 python scripts/seed_demo.py
 ```
 
-脚本会生成 `demo.db`，包含 12 首虚构歌曲和 16 条虚构聊天，足以演示 SQL 查询、语义检索和 MCP 工具列表。
+脚本会生成 `demo.db`，包含 12 首虚构歌曲和 16 条虚构聊天，足以演示 SQL 查询、语义检索、MCP 工具列表和任务流程。
 
 ### 3. 构建语义索引（可选）
 
-没有 `SILICONFLOW_API_KEY` 时，SQL 查询仍然可用；语义检索工具会返回明确的错误信息。
+没有 `SILICONFLOW_API_KEY` 时，SQL 查询和任务引擎仍然可用；语义检索工具会返回明确的错误信息。
 
 ```bash
 # macOS / Linux
@@ -103,7 +117,7 @@ python build_index.py
 python build_chat_index.py
 ```
 
-### 4. 运行 Agent
+### 4. 运行 Agent（CLI）
 
 ```bash
 # macOS / Linux
@@ -147,6 +161,152 @@ Claude Desktop 配置示例（路径换成你的绝对路径）：
 }
 ```
 
+### 6. HTTP 服务 + Web Demo
+
+```bash
+# 可选：用示例数据，避免碰真实 kb.db
+# macOS / Linux
+KB_DB_PATH=demo.db TASK_DB_PATH=tasks.sqlite MEMORY_DB_PATH=memory.sqlite \
+  uvicorn service:app --host 127.0.0.1 --port 8000
+
+# Windows PowerShell
+$env:KB_DB_PATH="demo.db"
+$env:TASK_DB_PATH="tasks.sqlite"
+$env:MEMORY_DB_PATH="memory.sqlite"
+uvicorn service:app --host 127.0.0.1 --port 8000
+```
+
+打开 <http://127.0.0.1:8000>。左侧是对话，右侧实时显示任务槽位、DAG 步骤、待确认的写操作、长期记忆和提醒。
+
+- **没有 `DEEPSEEK_API_KEY` 也能启动**：提醒、偏好、周报任务不依赖 LLM；普通对话会返回 503 并提示配置密钥。
+- 交互式 API 文档在 <http://127.0.0.1:8000/docs>。
+
+### 7. Docker
+
+```bash
+cp .env.example .env    # 填入密钥；不填也能跑任务模式
+docker compose up --build
+```
+
+打开 <http://localhost:8000>。
+
+Compose 默认：
+
+- 用 `demo.db` 示例数据（`SEED_DEMO=1`），数据持久化在 Docker 命名卷 `pa-data`。
+- 任务库、记忆库、checkpoint 都在该卷的 `/app/data/`，容器重启不丢；`docker compose down -v` 会连同数据一起删除。
+- 查看容器内数据：`docker compose exec app ls -l /app/data`。
+- 想接真实数据：把 `kb.db` 和索引放进容器可访问的路径（或把 compose 的 volume 换成 `./data:/app/data`），把 `SEED_DEMO` 改为 `0`，并按需调整 compose 里的路径环境变量。Linux 上用 bind mount 时注意宿主机目录 UID 与容器内 `appuser` 的权限。
+
+## 多轮任务（槽位 + DAG）与写操作确认
+
+普通 Agent 是一问一答；真实任务经常要跨多轮补信息，而且写操作不能由模型直接执行。任务引擎把这类任务显式建模：
+
+```text
+用户：提醒我交实习简历
+Agent：【创建提醒】已收集：提醒内容=交实习简历；还需要提醒时间。
+用户：明天下午3点
+Agent：【待确认】将于 2026-12-03 15:00 提醒你：交实习简历
+       这是写操作，确认后才会执行。
+用户：确认
+Agent：【任务完成】提醒已创建。
+```
+
+### 三个内置任务
+
+| 任务 | 类型 | 槽位 | DAG 步骤 |
+|---|---|---|---|
+| `create_reminder` | 写 | 提醒内容、提醒时间 | 解析时间 → 预览 → **确认后写入** |
+| `save_preference` | 写 | 偏好类别、偏好内容 | 整理 → 预览 → **确认后写入长期记忆** |
+| `weekly_digest` | 只读 | 无 | 累计 Top / 本周 Top / 最近聊天（三个根节点）→ 汇总 |
+
+`weekly_digest` 的三个查询互不依赖，是 DAG 的并行分支；`compose` 必须等三个都完成。当前调度器按拓扑序同步执行，并行化是明确的下一步优化。周报依赖 `kb.db` 里的听歌 / 聊天数据；没有数据时任务会失败并在步骤里写明原因。
+
+### 状态与幂等
+
+- **两条状态链分开**：`checkpoints.sqlite` 记普通对话的 LangGraph 轨迹；`tasks.sqlite` 记业务任务的槽位 / DAG / 待确认操作。任务状态不依赖 LLM，也不依赖对话 checkpoint。
+- **槽位状态落盘**：`tasks.sqlite` 保存 `slots` / `steps` / `status`，进程重启后继续问缺的槽位。
+- **写操作挂起**：`requires_confirmation=True` 的步骤不执行，先生成 `pending_action`（含 `action_id`、预览、参数）。
+- **确认才落库**：`POST /api/tasks/{id}/confirm` 或回复“确认”；拒绝则任务取消，不产生任何写入。
+- **重复确认幂等**：任务状态机 + `reminders.task_id UNIQUE` 保证确认两次也只有一条提醒。
+- **防止确认错操作**：确认可携带 `action_id`；与当前待确认操作不一致返回 409。
+
+### 为什么不让 LLM 直接写
+
+写操作是有副作用的边界。让模型自由生成 SQL / 调写接口，出错成本远高于多问一句。这里的取舍是：
+
+- 意图识别与槽位抽取用规则实现，离线可测、行为确定；解析不了就明确反问，不猜时间。
+- 写操作必须经过用户确认；确认后的写入用 `task_id` 做幂等键。
+- 模型只参与只读查询和自然语言回答，不直接拥有写权限。
+
+### 命令
+
+| 命令 | 作用 |
+|---|---|
+| `/remind <内容>` | 创建提醒任务（缺槽位会继续问） |
+| `/remember <内容>` | 记住偏好任务（确认后写入长期记忆） |
+| `/digest` / `/weekly` | 生成本周个人数据周报 |
+| `/cancel` | 取消当前任务 |
+
+自然语言同样可用：“提醒我明天下午3点交简历”“记住：音乐偏好=睡前听安静的歌”“帮我做这周的周报”。
+
+任务进行中时，后续消息默认当作槽位回答；想切换话题或放弃，先发 `/cancel`（或在 Web 右侧点「取消任务」）。
+
+离线看完整流程（不需要 LLM，也不碰项目数据库）：
+
+```bash
+python -X utf8 demo_tasks.py
+```
+
+### HTTP API
+
+| 方法 | 路径 | 作用 |
+|---|---|---|
+| POST | `/api/chat` | 统一入口，返回回复、任务状态、待确认操作、记忆、提醒 |
+| GET | `/api/tasks` | 最近任务列表（默认 50 条） |
+| GET | `/api/tasks/{task_id}` | 查看任务（槽位、DAG、pending_action） |
+| POST | `/api/tasks/{task_id}/confirm` | 确认 / 拒绝写操作 |
+| POST | `/api/tasks/{task_id}/cancel` | 取消任务 |
+| GET | `/api/threads/{thread_id}` | 某个对话的当前任务、历史任务、提醒、记忆 |
+| GET | `/api/memory` | 查看长期记忆与注入预览 |
+| DELETE | `/api/memory/{key}` | 删除一条偏好 |
+| GET | `/api/reminders` | 查看提醒（可按 `thread_id` 过滤） |
+| GET | `/api/health` | 健康检查、数据 / 索引路径、是否配置 LLM |
+
+示例：
+
+```bash
+curl -s http://127.0.0.1:8000/api/chat \
+  -H 'Content-Type: application/json' \
+  -d '{"message":"提醒我交实习简历"}'
+```
+
+## 长期记忆
+
+长期记忆只存**用户确认过的偏好**，存在 `memory.sqlite`：
+
+| 字段 | 含义 |
+|---|---|
+| `key` | 偏好类别，如“音乐偏好”“作息” |
+| `value` | 偏好内容 |
+| `source_task` | 哪次确认写入的（可追溯） |
+| `created_at` / `updated_at` | 时间戳 |
+
+`MemoryMiddleware` 在每次模型调用前读取最新偏好，追加到 system message：
+
+```text
+【长期记忆 · 用户偏好（均由用户确认过）】
+- 音乐偏好：睡前听安静的歌
+回答时遵守这些偏好；没有记录的偏好不要编造。
+```
+
+这样做的好处：
+
+- 跨 thread、跨进程生效，不依赖 checkpoint 里的对话历史。
+- 偏好更新下一轮立即生效，不用重建 Agent。
+- 不把偏好塞进用户消息，不污染对话历史，也不会被 checkpoint 反复累加。
+
+写入只走 `save_preference` 任务并确认；`DELETE /api/memory/{key}` 用于删除。当前是简单 key-value：同 key 后写覆盖先写，不做多值合并、置信度衰减或冲突仲裁。
+
 ## 真实数据流水线
 
 | 脚本 | 作用 | 输入 | 输出 |
@@ -171,7 +331,7 @@ Claude Desktop 配置示例（路径换成你的绝对路径）：
 | MRR | 0.768 | 7/11 条查询 top-1 就是相关歌 |
 | Recall@5 | 0.335 | top-5 平均捞回 1/3 的 gold |
 
-Agent 层（`eval_agent.py`，15 条）：
+Agent 层（`eval_agent.py`，15 条；下表是 8 工具基线，新增 `recent_chats` 后尚未用真实配额重跑全量）：
 
 | 指标 | 值 |
 |---|---|
@@ -179,11 +339,14 @@ Agent 层（`eval_agent.py`，15 条）：
 | 参数准确率 | 15/15 |
 | 任务成功率 | 14/15 |
 
+任务引擎与长期记忆使用 pytest 覆盖（无需 LLM）：槽位跨轮、DAG 顺序、确认前不写、取消、幂等、`action_id` 不匹配、时间解析、记忆注入等。
+
 **评测的诚实局限**：
 
 - 检索集的 gold 按描述关键词取，与描述同源，不是完全独立的人工标注。
 - 15 条 Agent 评测样本量偏小，适合发现明显回归，不足以做统计显著性结论。
 - 模糊题用 LLM 当裁判，参考答案写“判定标准”而不是“具体答案”，避免假阴性。
+- 新增 `recent_chats` 工具会轻微改变工具选择分布，上线前应重跑基线并接入阈值。
 
 ## 可靠性
 
@@ -198,11 +361,18 @@ Agent 层（`eval_agent.py`，15 条）：
 
 `agent.py` 用 `SqliteSaver` 持久化执行状态；`demo_recovery.py` 演示了从失败前一步回放，已成功步骤不重跑。
 
+`task_engine.py` 用 `tasks.sqlite` 持久化槽位 / DAG / 待确认操作；写操作确认前绝不落库，重复确认幂等。
+
 ## 项目结构
 
 ```
+agent.py                 # LangChain function calling + CLI（懒加载）
 core.py                  # 共享查询逻辑（单一真相源）
-agent.py                 # LangChain function calling 薄壳 + CLI
+memory_store.py          # 长期记忆 SQLite + 注入系统提示的 Middleware
+task_engine.py           # 槽位 + DAG + 写操作确认 + 提醒存储
+service.py               # FastAPI：聊天 / 任务 / 记忆 / 提醒 / 静态 Web
+web/index.html           # 零构建 Web Demo（任务 DAG、确认按钮、记忆面板）
+demo_tasks.py            # 离线演示：槽位 → DAG → 确认 → 落库（不需要 LLM）
 mcp_server.py            # MCP Server 薄壳
 kb.py                    # Embedding 封装 + 路径配置
 resilience.py            # 错误分类 / 重试 / 缓存 / 审计
@@ -214,39 +384,54 @@ sync.py                  # 增量同步
 evaluate.py              # 检索层评测
 eval_agent.py            # Agent 层评测
 scripts/seed_demo.py     # 示例数据
-tests/                   # pytest
-面试复盘.md               # 设计取舍、踩坑与复盘
+tests/                   # pytest（核心查询 / 健壮性 / 任务 / 记忆 / API）
+Dockerfile               # python:3.12-slim 镜像 + healthcheck
+docker-compose.yml       # 默认 demo 数据 + 命名卷 pa-data 持久化
+docker/entrypoint.sh     # 可选 seed + 启动 uvicorn
+docs/代码导读与面试问答.md  # 必读代码地图 + 三个故事 + 20 个面试问答
+DEMO分析.md              # 四个失败恢复 demo 的逐段分析
 ```
 
 ## 局限
 
 - **数据规模**：个人数据（约 113 首歌 + 私人聊天），没有生产流量、并发和多租户。
-- **工具只读**：当前 8 个工具全是查询，没有写操作；写操作的幂等键、人工确认、回滚还没落地。
-- **任务偏单跳**：平均步数 1.00，多步能力只有 2 步工具链 demo。
-- **未服务化**：目前是 CLI + stdio MCP，没有 HTTP API、容器化和指标监控。
-- **评测样本小**：15 条 Agent 评测，尚未接入 CI 回归阈值。
+- **写操作范围**：目前只有“建提醒”“记偏好”两类写操作；没有任意 CRUD、回滚、外部系统幂等键。确认粒度是整步，不支持“改参数后再执行”。
+- **任务解析是规则式**：覆盖常见中文时间说法（明天 / 周五 / N 天后 / 每天 / 每周），解析不了会反问；复杂表达需要用户说清楚，或后续引入 LLM 结构化抽取。时间按服务进程本地时区解析，跨时区部署要统一 `TZ`。
+- **单进程 demo**：FastAPI 普通对话用一把全局锁串行化 Agent，任务操作也用一把锁串行；多 worker 部署需要连接池 / 队列 / 分布式锁 / 鉴权。
+- **Web 无流式**：请求同步返回；长回答时界面只显示“处理中”。SSE / WebSocket 是下一步。
+- **长期记忆很简单**：key-value 覆盖，没有冲突仲裁、置信度、过期或敏感信息过滤。
+- **评测样本小**：15 条 Agent 评测，新增工具后尚未重跑全量；未接入 CI 回归阈值。
 - **语义描述是推断**：歌曲风格 / 情绪由 LLM 根据歌名和歌手生成，冷门歌可能不准。
+
+## 面试准备
+
+不想在几千行里乱翻，可以按 [代码导读与面试问答](docs/代码导读与面试问答.md) 走：约 400 行必读地图、三个主链路故事、20 个追问、四天学习计划和动手练习。
 
 ## Roadmap
 
 - [x] 结构化 + 语义混合检索
-- [x] 8 个窄工具 + function calling / MCP 双协议
+- [x] 9 个窄工具 + function calling / MCP 双协议
 - [x] 错误分类 / 重试 / 缓存 / 审计
 - [x] checkpoint 持久化 + 失败回放
 - [x] 检索层 + Agent 层分层评测
 - [x] pytest + GitHub Actions
-- [ ] FastAPI 服务 + Docker
-- [ ] 多轮任务状态（槽位 + DAG）与写操作确认
-- [ ] Web demo
-- [ ] 长期记忆（用户偏好）
+- [x] FastAPI 服务 + Docker
+- [x] 多轮任务状态（槽位 + DAG）与写操作确认
+- [x] Web demo
+- [x] 长期记忆（用户偏好）
+- [ ] 评测接入 CI 阈值 + 新增工具后重跑基线
+- [ ] SSE 流式输出 / 多用户鉴权
+- [ ] 更多写工具：幂等键、回滚、参数修改后重新确认
 
 ## 技术栈
 
-- **LangGraph / LangChain** — Agent 编排、工具封装、checkpoint
+- **LangGraph / LangChain** — Agent 编排、工具封装、checkpoint、Middleware
 - **DeepSeek** — 对话生成、风格 / 情绪描述、query expansion
 - **SiliconFlow BGE-large-zh** — Embedding
 - **FAISS** — 向量检索（COSINE）
-- **SQLite** — 结构化存储、聊天入库、审计
+- **SQLite** — 结构化存储、任务状态、长期记忆、聊天入库、审计
+- **FastAPI / Uvicorn** — HTTP API 与 Web Demo
+- **Docker / Compose** — 一键运行
 - **MCP** — 跨宿主工具协议
 
 ## License

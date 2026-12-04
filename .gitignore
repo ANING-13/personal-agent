@@ -7,14 +7,34 @@ __pycache__/
 # 个人数据 / 派生数据（只提交代码，不提交隐私数据）
 kb.db
 checkpoints.sqlite
+tasks.sqlite
+tasks.sqlite-*
+memory.sqlite
+memory.sqlite-*
+*.sqlite-wal
+*.sqlite-shm
 logs/
 song_index/
 chat_index/
 demo.db
 demo_song_index/
 demo_chat_index/
+data/
 fetch/record.json
 fetch/node_modules/
 
 # QQ 解密工具链 + 解密中间产物（含密钥脚本、剥头后的明文库）
 _qq_tools/
+
+# 简历 / 投递材料（含手机号、邮箱等个人信息）
+resume/
+
+# 聊天记录导出（inbox 半自动入口的原始文件与处理产物）
+inbox/*.txt
+inbox/*.csv
+inbox/processed/
+
+# 兜底：任何本地数据库文件都不入库
+*.db
+*.sqlite
+*.sqlite3

@@ -4,12 +4,12 @@
 跑之前确保 .env 有 DEEPSEEK_API_KEY。用法：python -X utf8 demo_multistep.py
 """
 import uuid
-from agent import agent
+from agent import get_agent
 
 
 def run(q):
     config = {"configurable": {"thread_id": str(uuid.uuid4())}}
-    result = agent.invoke({"messages": [("user", q)]}, config)
+    result = get_agent().invoke({"messages": [("user", q)]}, config)
     print(f"\n{'=' * 60}\n问题：{q}")
     step = 0
     for m in result["messages"]:

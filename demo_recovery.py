@@ -13,12 +13,13 @@ import uuid
 
 import core
 import resilience
-from agent import agent
+from agent import get_agent
 
 REAL_QUERY = core._query
 QUESTION = "我最常听哪个歌手？再把这个歌手的歌都列出来"
 thread_id = f"recovery_{uuid.uuid4().hex[:8]}"
 config = {"configurable": {"thread_id": thread_id}}
+agent = get_agent()
 
 
 def broken_query(sql, params=()):
