@@ -38,3 +38,9 @@ inbox/processed/
 *.db
 *.sqlite
 *.sqlite3
+
+# 测试报告（Allure）
+allure-results/
+allure-report/
+allure-report-single/
+report.html

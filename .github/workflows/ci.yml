@@ -17,3 +17,21 @@ jobs:
         run: pip install -r requirements-dev.txt
       - name: Run tests
         run: pytest
+
+      - name: Upload Allure results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: allure-results
+          path: allure-results
+
+      - name: Generate Allure report
+        if: always()
+        run: npx --yes allure-commandline@2.46.2 generate allure-results -o allure-report --clean
+
+      - name: Upload Allure report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: allure-report
+          path: allure-report

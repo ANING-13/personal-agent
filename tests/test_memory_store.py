@@ -1,14 +1,23 @@
+import allure
 import pytest
 
 from memory_store import MemoryMiddleware, PreferenceStore
 
 
+@allure.epic("个人数据 Agent")
+@allure.feature("长期记忆")
+@allure.story("读写")
+@allure.title("空记忆不生成提示")
 def test_empty_store_renders_empty_prompt(tmp_path):
     store = PreferenceStore(str(tmp_path / "memory.sqlite"))
     assert store.list() == []
     assert store.render_prompt() == ""
 
 
+@allure.epic("个人数据 Agent")
+@allure.feature("长期记忆")
+@allure.story("读写")
+@allure.title("同 key 覆盖并更新来源")
 def test_upsert_overwrites_and_lists(tmp_path):
     store = PreferenceStore(str(tmp_path / "memory.sqlite"))
     store.upsert("音乐偏好", "喜欢民谣", source_task="t1")
@@ -21,6 +30,10 @@ def test_upsert_overwrites_and_lists(tmp_path):
     assert "音乐偏好" in store.render_prompt()
 
 
+@allure.epic("个人数据 Agent")
+@allure.feature("长期记忆")
+@allure.story("校验")
+@allure.title("删除返回值与空值校验")
 def test_delete_and_validation(tmp_path):
     store = PreferenceStore(str(tmp_path / "memory.sqlite"))
     store.upsert("作息", "晚上 11 点前睡")
@@ -35,6 +48,10 @@ def test_delete_and_validation(tmp_path):
         store.upsert("key", "")
 
 
+@allure.epic("个人数据 Agent")
+@allure.feature("长期记忆")
+@allure.story("Middleware 注入")
+@allure.title("偏好注入 system message")
 def test_middleware_injects_memory_into_system_message(tmp_path):
     from langchain.agents.middleware import ModelRequest
     from langchain_core.messages import HumanMessage, SystemMessage

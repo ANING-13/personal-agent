@@ -363,6 +363,32 @@ Agent 层（`eval_agent.py`，15 条；下表是 8 工具基线，新增 `recent
 
 `task_engine.py` 用 `tasks.sqlite` 持久化槽位 / DAG / 待确认操作；写操作确认前绝不落库，重复确认幂等。
 
+## 测试报告（Allure）
+
+测试结果会写入 `allure-results/`（`pytest.ini` 已配置 `--alluredir`），可以生成可交互的 HTML 报告：
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+npx --yes allure-commandline@2.46.2 serve allure-results
+```
+
+也可以先导出静态报告：
+
+```bash
+npx --yes allure-commandline@2.46.2 generate allure-results -o allure-report --clean
+npx --yes allure-commandline@2.46.2 open allure-report
+```
+
+- 测试按 `epic → feature → story` 分类：个人数据 Agent → 任务引擎 / HTTP API / 可靠性 / 长期记忆 / 核心查询 / 聊天入库 / 数据入库；报告里用 **Behaviors** 视图浏览。
+- 分享给他人：加 `--single-file` 生成单文件报告，只发 `allure-report-single/index.html`，对方双击即可打开，不需要安装 Allure。
+  ```bash
+  npx --yes allure-commandline@2.46.2 generate allure-results -o allure-report-single --clean --single-file
+  ```
+- `allure-results/`、`allure-report/` 已在 `.gitignore`，不会入库。
+- CI 在 push / PR 时上传两个目录作为 artifact；测试失败也会上传（`if: always()`）。
+- Allure 报告记录用例状态、耗时、失败 traceback 和捕获的日志；`logs/audit.jsonl` 是运行时工具调用审计，两者用途不同。
+
 ## 项目结构
 
 ```

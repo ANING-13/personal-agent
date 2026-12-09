@@ -1,5 +1,6 @@
 from datetime import datetime
 
+import allure
 import pytest
 
 import task_engine
@@ -21,6 +22,10 @@ def engine(tmp_path):
 
 # ---------------------------------------------------------------- 时间解析
 
+@allure.epic("个人数据 Agent")
+@allure.feature("任务引擎")
+@allure.story("时间解析")
+@allure.title("相对时间与星期解析")
 def test_parse_relative_and_weekday_times():
     assert parse_time("明天下午3点", NOW).dt == datetime(2026, 12, 3, 15, 0)
     assert parse_time("周五上午10点半", NOW).dt == datetime(2026, 12, 4, 10, 30)
@@ -28,12 +33,20 @@ def test_parse_relative_and_weekday_times():
     assert parse_time("12月5日", NOW).dt == datetime(2026, 12, 5, 9, 0)
 
 
+@allure.epic("个人数据 Agent")
+@allure.feature("任务引擎")
+@allure.story("时间解析")
+@allure.title("只给时间时：已过则顺延到明天")
 def test_parse_time_only_rolls_to_tomorrow():
     assert parse_time("晚上8点", NOW).dt == datetime(2026, 12, 2, 20, 0)
     late = datetime(2026, 12, 2, 21, 0)
     assert parse_time("晚上8点", late).dt == datetime(2026, 12, 3, 20, 0)
 
 
+@allure.epic("个人数据 Agent")
+@allure.feature("任务引擎")
+@allure.story("时间解析")
+@allure.title("每天 / 每晚 / 每周重复规则")
 def test_parse_recurring_times():
     daily = parse_time("每天8点", NOW)
     assert daily.recurrence == "daily"
@@ -48,6 +61,10 @@ def test_parse_recurring_times():
     assert weekly.dt == datetime(2026, 12, 7, 9, 0)
 
 
+@allure.epic("个人数据 Agent")
+@allure.feature("任务引擎")
+@allure.story("时间解析")
+@allure.title("“一点小事”不误判为 1 点")
 def test_ambiguous_yi_dian_is_not_parsed_as_time():
     # 「一点小事」不是 1:00；没有日期/时段时宁可反问
     assert parse_time("一点小事", NOW) is None
@@ -55,6 +72,11 @@ def test_ambiguous_yi_dian_is_not_parsed_as_time():
 
 # ---------------------------------------------------------------- 提醒：多轮 + 确认
 
+@allure.epic("个人数据 Agent")
+@allure.feature("任务引擎")
+@allure.story("提醒任务")
+@allure.title("多轮补槽位 → 确认 → 落库（重复确认幂等）")
+@allure.severity(allure.severity_level.CRITICAL)
 def test_reminder_multi_turn_needs_confirmation(engine):
     turn = engine.handle_message("t1", "提醒我交实习简历", now=NOW)
     assert turn.task["status"] == COLLECTING
@@ -83,6 +105,10 @@ def test_reminder_multi_turn_needs_confirmation(engine):
     assert len(engine.store.list_reminders("t1")) == 1
 
 
+@allure.epic("个人数据 Agent")
+@allure.feature("任务引擎")
+@allure.story("提醒任务")
+@allure.title("拒绝确认不写提醒")
 def test_reminder_cancel_does_not_write(engine):
     engine.handle_message("t2", "提醒我明天下午3点交简历", now=NOW)
     task = engine.store.active_for_thread("t2")
@@ -93,6 +119,10 @@ def test_reminder_cancel_does_not_write(engine):
     assert engine.store.list_reminders("t2") == []
 
 
+@allure.epic("个人数据 Agent")
+@allure.feature("任务引擎")
+@allure.story("提醒任务")
+@allure.title("取消命令结束任务")
 def test_cancel_command(engine):
     engine.handle_message("t3", "提醒我交简历", now=NOW)
     turn = engine.handle_message("t3", "取消", now=NOW)
@@ -100,6 +130,10 @@ def test_cancel_command(engine):
     assert engine.store.active_for_thread("t3") is None
 
 
+@allure.epic("个人数据 Agent")
+@allure.feature("任务引擎")
+@allure.story("提醒任务")
+@allure.title("过去时间被拒绝并重新收集")
 def test_past_time_is_rejected(engine):
     turn = engine.handle_message("t4", "提醒我今天9点开会", now=NOW)
     assert turn.task["status"] == COLLECTING
@@ -107,6 +141,11 @@ def test_past_time_is_rejected(engine):
     assert "when" in turn.task["missing_slots"]
 
 
+@allure.epic("个人数据 Agent")
+@allure.feature("任务引擎")
+@allure.story("提醒任务")
+@allure.title("action_id 不匹配抛 ConfirmationMismatch")
+@allure.severity(allure.severity_level.CRITICAL)
 def test_confirmation_action_id_mismatch(engine):
     engine.handle_message("t5", "提醒我明天下午3点交简历", now=NOW)
     task = engine.store.active_for_thread("t5")
@@ -115,6 +154,10 @@ def test_confirmation_action_id_mismatch(engine):
     assert engine.store.list_reminders("t5") == []
 
 
+@allure.epic("个人数据 Agent")
+@allure.feature("任务引擎")
+@allure.story("提醒任务")
+@allure.title("每天 8 点的重复提醒落库")
 def test_recurring_reminder(engine):
     turn = engine.handle_message("t6", "每天8点提醒我喝水", now=NOW)
     assert turn.task["status"] == AWAITING
@@ -128,6 +171,10 @@ def test_recurring_reminder(engine):
     assert reminder["content"] == "喝水"
 
 
+@allure.epic("个人数据 Agent")
+@allure.feature("任务引擎")
+@allure.story("提醒任务")
+@allure.title("/remind 与 /cancel 命令")
 def test_slash_commands(engine):
     turn = engine.handle_message("cmd", "/remind 明天下午3点交简历", now=NOW)
     assert turn.task["status"] == AWAITING
@@ -139,6 +186,11 @@ def test_slash_commands(engine):
 
 # ---------------------------------------------------------------- 偏好：多轮 + 长期记忆
 
+@allure.epic("个人数据 Agent")
+@allure.feature("任务引擎")
+@allure.story("偏好任务")
+@allure.title("多轮补偏好 → 确认后写长期记忆")
+@allure.severity(allure.severity_level.CRITICAL)
 def test_preference_multi_turn_writes_memory_after_confirm(engine):
     turn = engine.handle_message("p1", "记住", now=NOW)
     assert turn.task["status"] == COLLECTING
@@ -160,6 +212,10 @@ def test_preference_multi_turn_writes_memory_after_confirm(engine):
     assert items[0]["value"] == "睡前听安静的歌"
 
 
+@allure.epic("个人数据 Agent")
+@allure.feature("任务引擎")
+@allure.story("偏好任务")
+@allure.title("一句话抽取偏好槽位")
 def test_preference_can_be_extracted_in_one_message(engine):
     turn = engine.handle_message("p2", "记住我喜欢民谣", now=NOW)
     assert turn.task["status"] == AWAITING
@@ -187,6 +243,10 @@ def _sample_core(monkeypatch, calls):
     monkeypatch.setattr(task_engine.core, "get_recent_chat_partners", chats)
 
 
+@allure.epic("个人数据 Agent")
+@allure.feature("任务引擎")
+@allure.story("周报 DAG")
+@allure.title("周报按 DAG 顺序执行并汇总")
 def test_weekly_digest_runs_dag(engine, monkeypatch):
     calls = []
     _sample_core(monkeypatch, calls)
@@ -202,6 +262,10 @@ def test_weekly_digest_runs_dag(engine, monkeypatch):
     assert "A" in turn.reply and "小林" in turn.reply
 
 
+@allure.epic("个人数据 Agent")
+@allure.feature("任务引擎")
+@allure.story("周报 DAG")
+@allure.title("周报某步失败 → 任务 failed")
 def test_weekly_digest_failure_stops_task(engine, monkeypatch):
     def broken(limit=5):
         raise TimeoutError("read timed out")
@@ -216,6 +280,10 @@ def test_weekly_digest_failure_stops_task(engine, monkeypatch):
 
 # ---------------------------------------------------------------- 持久化
 
+@allure.epic("个人数据 Agent")
+@allure.feature("任务引擎")
+@allure.story("状态持久化")
+@allure.title("重启引擎后任务状态仍在")
 def test_task_state_survives_engine_restart(tmp_path):
     db = str(tmp_path / "tasks.sqlite")
     mem = PreferenceStore(str(tmp_path / "memory.sqlite"))

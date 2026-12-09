@@ -1,5 +1,7 @@
 import sqlite3
 
+import allure
+
 from ingest import upsert_record
 
 
@@ -18,6 +20,10 @@ def _record():
     }
 
 
+@allure.epic("个人数据 Agent")
+@allure.feature("数据入库")
+@allure.story("歌曲入库")
+@allure.title("首次入库字段与排名")
 def test_upsert_initial():
     conn = sqlite3.connect(":memory:")
     new_ids, changed_ids, removed_ids = upsert_record(conn, _record())
@@ -33,6 +39,10 @@ def test_upsert_initial():
     assert row == ("A", "X", 10, 1, 3)
 
 
+@allure.epic("个人数据 Agent")
+@allure.feature("数据入库")
+@allure.story("歌曲入库")
+@allure.title("播放次数变化被识别")
 def test_upsert_detects_changes():
     conn = sqlite3.connect(":memory:")
     upsert_record(conn, _record())

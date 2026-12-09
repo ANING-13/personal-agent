@@ -1,5 +1,7 @@
 import sqlite3
 
+import allure
+
 import core
 import resilience
 
@@ -32,6 +34,10 @@ def _seed(path):
     conn.close()
 
 
+@allure.epic("个人数据 Agent")
+@allure.feature("核心查询")
+@allure.story("听歌查询")
+@allure.title("累计播放 Top N 排序")
 def test_most_played(tmp_path, monkeypatch):
     db = tmp_path / "kb.db"
     _seed(db)
@@ -44,6 +50,10 @@ def test_most_played(tmp_path, monkeypatch):
     assert out.index("A") < out.index("B")
 
 
+@allure.epic("个人数据 Agent")
+@allure.feature("核心查询")
+@allure.story("听歌查询")
+@allure.title("按歌手查歌不误伤他人")
 def test_songs_by_singer(tmp_path, monkeypatch):
     db = tmp_path / "kb.db"
     _seed(db)
@@ -56,6 +66,10 @@ def test_songs_by_singer(tmp_path, monkeypatch):
     assert "B" not in out
 
 
+@allure.epic("个人数据 Agent")
+@allure.feature("核心查询")
+@allure.story("聊天查询")
+@allure.title("最近聊天对象按时间倒序")
 def test_recent_chat_partners(tmp_path, monkeypatch):
     db = tmp_path / "kb.db"
     conn = sqlite3.connect(db)
