@@ -1,3 +1,4 @@
+import json
 import sqlite3
 
 import allure
@@ -64,6 +65,33 @@ def test_permanent_fails_fast(tmp_path, monkeypatch):
     )
     assert len(calls) == 1
     assert "确定性错误" in out
+
+
+@allure.epic("个人数据 Agent")
+@allure.feature("可靠性")
+@allure.story("审计日志")
+@allure.title("审计日志记录错误类型与尝试次数")
+def test_audit_log_records_error(tmp_path, monkeypatch):
+    audit = tmp_path / "audit.jsonl"
+    monkeypatch.setattr(resilience, "AUDIT_PATH", str(audit))
+
+    def broken():
+        raise sqlite3.OperationalError("no such table: songs")
+
+    resilience.call_with_retry("broken", broken, max_attempts=1, sleep=_no_sleep)
+
+    events = [
+        json.loads(line)
+        for line in audit.read_text(encoding="utf-8").splitlines()
+    ]
+    assert len(events) == 1
+    event = events[0]
+    assert event["tool"] == "broken"
+    assert event["status"] == "error"
+    assert event["error_kind"] == resilience.PERMANENT
+    assert event["attempt"] == 1
+    assert "no such table" in event["error"]
+    assert "duration_ms" in event
 
 
 @allure.epic("个人数据 Agent")

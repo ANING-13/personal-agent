@@ -174,6 +174,27 @@ def test_recurring_reminder(engine):
 @allure.epic("个人数据 Agent")
 @allure.feature("任务引擎")
 @allure.story("提醒任务")
+@allure.title("同一 task_id 重复写入只保留一条提醒")
+def test_insert_reminder_is_idempotent_by_task_id(engine):
+    task = {
+        "task_id": "fixed-task",
+        "thread_id": "dup",
+        "slots": {
+            "content": "喝水",
+            "when": "2026-12-03T15:00",
+            "recurrence": None,
+        },
+    }
+
+    engine.store.insert_reminder(task)
+    engine.store.insert_reminder(task)
+
+    assert len(engine.store.list_reminders("dup")) == 1
+
+
+@allure.epic("个人数据 Agent")
+@allure.feature("任务引擎")
+@allure.story("提醒任务")
 @allure.title("/remind 与 /cancel 命令")
 def test_slash_commands(engine):
     turn = engine.handle_message("cmd", "/remind 明天下午3点交简历", now=NOW)
