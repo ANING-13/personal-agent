@@ -1,6 +1,6 @@
 [
   {"question": "我最常听什么歌？", "expect_tool": "most_played", "expect_answer": ["Little Prince"]},
-  {"question": "我最常听哪个歌手？", "expect_tool": "most_played", "reference": "最常听的歌手是鹿晗（时差186 + 敏感159 + 诺言109 ≈ 454 次，3 首进榜，累计最多）；单曲播放最高的是《Little Prince (feat. NIKI)》（Rich Brian/NIKI，227 次，但只此一首）。回答应指向鹿晗，若能同时点出单曲最高是 Little Prince 更佳。"},
+  {"question": "我最常听哪个歌手？", "expect_tool": "most_played", "reference": "最常听的歌手是鹿晗（时差186 + 敏感159 + 诺言109 + 封印76 = 530 次，4 首；其中《敏感》是和黄子韬的合唱，按歌手拆分后各计一次）。单曲播放最高的是《Little Prince (feat. NIKI)》（Rich Brian/NIKI，227 次，但只此一首）。回答应指向鹿晗，若能同时点出单曲最高是 Little Prince 更佳。"},
   {"question": "最近一周我在听什么？", "expect_tool": "recent_played", "expect_answer": ["西海情歌"]},
   {"question": "我听过鹿晗的歌吗？", "expect_tool": "songs_by_singer", "expect_arg": "鹿晗", "expect_answer": ["时差"]},
   {"question": "鹿晗的歌我听了哪些？", "expect_tool": "songs_by_singer", "expect_arg": "鹿晗", "expect_answer": ["时差"]},

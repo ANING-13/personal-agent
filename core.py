@@ -78,6 +78,37 @@ def get_most_played(limit: int = 5) -> str:
     )
 
 
+def get_top_singers(limit: int = 5) -> str:
+    """按歌手聚合累计播放次数（Top N）。
+
+    合唱曲的 artists 形如「鹿晗/黄子韬」，直接 GROUP BY artists 会把它单独成组，
+    导致主歌手的累计次数少算（鹿晗 371 漏掉《敏感》的 159）。这里用递归 CTE
+    先按「/」拆开每位歌手，再按歌手 SUM —— 同一首合唱对每位参与者各计一次。
+    """
+    return _run_sql(
+        """
+        WITH RECURSIVE split(artist, rest, total_count) AS (
+            SELECT '', artists || '/', total_count
+            FROM songs
+            WHERE artists IS NOT NULL AND artists <> ''
+            UNION ALL
+            SELECT trim(substr(rest, 1, instr(rest, '/') - 1)),
+                   substr(rest, instr(rest, '/') + 1),
+                   total_count
+            FROM split
+            WHERE rest <> ''
+        )
+        SELECT artist, SUM(total_count) AS singer_count, COUNT(*) AS song_count
+        FROM split
+        WHERE artist <> ''
+        GROUP BY artist
+        ORDER BY singer_count DESC
+        LIMIT ?
+        """,
+        (limit,), name="top_singers",
+    )
+
+
 def get_recent_played(limit: int = 5) -> str:
     return _run_sql(
         "SELECT name, artists, week_count FROM songs "

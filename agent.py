@@ -24,7 +24,8 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 
 from core import (
     get_model,
-    get_most_played, get_recent_played, get_songs_by_singer, get_song_stats,
+    get_most_played, get_top_singers, get_recent_played,
+    get_songs_by_singer, get_song_stats,
     search_songs_semantic, get_chat_with, search_messages_kw,
     get_recent_chat_partners, search_chat_semantic,
 )
@@ -42,9 +43,14 @@ def _checkpoint_path() -> str:
 
 @tool
 def most_played(limit: int = 5) -> str:
-    """查我累计播放次数最多的歌（Top N）。用在「我最常听什么/谁」「最喜欢的歌」这类问题。
+    """查我累计播放次数最多的歌，以及按歌手聚合的歌手榜（均为 Top N）。
+    同时返回两个维度，避免只查歌曲榜时低估「三首歌都上榜」的歌手。
+    用在「我最常听什么歌」「我最常听哪个歌手/谁」「最喜欢的歌」这类问题。
     近一周的用 recent_played。"""
-    return get_most_played(limit)
+    return (
+        f"【歌曲 Top {limit}】\n{get_most_played(limit)}\n"
+        f"【歌手 Top {limit}（合唱按「/」拆分，各计一次）】\n{get_top_singers(limit)}"
+    )
 
 
 @tool
@@ -104,7 +110,8 @@ def search_chat(question: str) -> str:
 SYSTEM_PROMPT = (
     "你是我的个人知识库助手。我的数据有两类：\n"
     "【听歌记录】\n"
-    "- 精确问题：最常听什么→most_played、最近在听→recent_played、"
+    "- 精确问题：最常听什么歌/哪个歌手→most_played（同时返回歌曲榜和歌手榜）、"
+    "最近在听→recent_played、"
     "听过某歌手吗→songs_by_singer、某首歌放了几次→song_stats\n"
     "- 模糊/风格问题（很丧、治愈、燃、适合什么场景）→ search_songs 语义检索\n"
     "【聊天记录】\n"

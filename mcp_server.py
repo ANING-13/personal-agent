@@ -11,7 +11,8 @@
 from mcp.server.mcpserver import MCPServer  # mcp 2.x 中 FastMCP 已改名 MCPServer
 
 from core import (
-    get_most_played, get_recent_played, get_songs_by_singer, get_song_stats,
+    get_most_played, get_top_singers, get_recent_played,
+    get_songs_by_singer, get_song_stats,
     search_songs_semantic, get_chat_with, search_messages_kw,
     get_recent_chat_partners, search_chat_semantic,
 )
@@ -21,8 +22,12 @@ mcp = MCPServer("personal-agent")
 
 @mcp.tool()
 def most_played(limit: int = 5) -> str:
-    """查我累计播放次数最多的歌（Top N）。用在「我最常听什么/谁」这类问题。近一周用 recent_played。"""
-    return get_most_played(limit)
+    """查我累计播放最多的歌，以及按歌手聚合的歌手榜（均为 Top N）。
+    用在「我最常听什么歌 / 哪个歌手」这类问题。近一周用 recent_played。"""
+    return (
+        f"【歌曲 Top {limit}】\n{get_most_played(limit)}\n"
+        f"【歌手 Top {limit}（合唱按「/」拆分，各计一次）】\n{get_top_singers(limit)}"
+    )
 
 
 @mcp.tool()
