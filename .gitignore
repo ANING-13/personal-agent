@@ -44,3 +44,5 @@ allure-results/
 allure-report/
 allure-report-single/
 report.html
+
+agent_eval.local.json
